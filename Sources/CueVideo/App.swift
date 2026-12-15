@@ -59,7 +59,7 @@ final class Booth: ObservableObject {
     var framingOnAir: Bool { cameraOnNext == nil && cameraToFrame != nil }
     private var heldArrows: Set<UInt16> = []
     /// The title of the volunteer's window (the WindowGroup in CueVideoApp).
-    static let mainWindowTitle = "Churchfront Video"
+    static let mainWindowTitle = "Cue Live"
 
     /// Lets go of any arrow keys being held and stops that camera. Used when the key release
     /// may never reach CueVideo: another window or another app came to the front.
@@ -175,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         NSApp.activate(ignoringOtherApps: true)
+        OldName.warnIfOpen()
         let booth = Booth.shared
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
             booth.key(e, down: e.type == .keyDown) ? nil : e
@@ -238,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct CueVideoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    init() { Fonts.register() }
+    init() { OldName.bringSettings(); Fonts.register() }
 
     var body: some Scene {
         WindowGroup(Booth.mainWindowTitle) {

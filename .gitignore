@@ -2,6 +2,7 @@
 .swiftpm/
 CueVideo.app/
 Churchfront Video.app/
+Cue Live.app/
 *.xcodeproj/
 .DS_Store
 __pycache__/

@@ -50,7 +50,7 @@ enum SetupPage: String, CaseIterable, Identifiable {
         case .deck: return "Run the switcher from an Elgato Stream Deck plugged into this Mac."
         case .cameras: return "The PTZ cameras, the switcher input each one feeds, and their saved shots."
         case .tracking: return "How auto tracking follows a person."
-        case .assistant: return "Let Claude set up and run Churchfront Video for you, in plain words."
+        case .assistant: return "Let Claude set up and run Cue Live for you, in plain words."
         case .file: return "Everything in Setup is saved in one file that people and Claude can edit."
         }
     }
@@ -62,8 +62,8 @@ enum SetupPage: String, CaseIterable, Identifiable {
         case .keys: return "Upstream keys cut on and off; DSKs fade at their own rate. Choose an NDI preview with alpha (in Churchfront Screens, send the lower thirds screen to NDI with alpha) to see the key laid over the Next and Live pictures."
         case .cameras: return "Canon (HTTP) works with no camera settings, reports where the camera points, and shows the presets saved on the camera. Most other cameras speak VISCA over IP (UDP 52381); PTZOptics also takes VISCA over TCP (5678). Set the switcher input each camera is plugged into, so putting it on Next lets the operator move it."
         case .tracking: return "Track (under the joystick) makes a Canon camera follow a person, using its preview picture. It frames them as a shoulders-up, waist-up or full-length follow shot: eyes near the upper third, headroom to suit the shot, lead room on the side they face or walk toward, and gentle eased moves. Zooming by hand keeps tracking and holds the new size. Moving the joystick, a shot or a preset hands the camera back."
-        case .assistant: return "Connecting adds Churchfront Video to the Claude desktop app on this Mac. Claude can then find your switcher and cameras on the network, set them up with you, and run the switcher when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
-        case .file: return "The file is plain JSON. You, the system owner or Claude can edit it directly; Churchfront Video picks up changes within a second. A copy of the last setup that loaded cleanly is kept beside it."
+        case .assistant: return "Connecting adds Cue Live to the Claude desktop app on this Mac. Claude can then find your switcher and cameras on the network, set them up with you, and run the switcher when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
+        case .file: return "The file is plain JSON. You, the system owner or Claude can edit it directly; Cue Live picks up changes within a second. A copy of the last setup that loaded cleanly is kept beside it."
         }
     }
 }
@@ -277,7 +277,7 @@ struct SetupTab: View {
                 .buttonStyle(CueButton())
             }
             Card(title: "Camera admin login",
-                 help: "Only needed to delete or change presets stored on the cameras themselves. Saved in this Mac's Keychain, not in the setup file. One login for every Canon camera. macOS may ask for this Mac's password the first time Churchfront Video uses it after an update.") {
+                 help: "Only needed to delete or change presets stored on the cameras themselves. Saved in this Mac's Keychain, not in the setup file. One login for every Canon camera. macOS may ask for this Mac's password the first time Cue Live uses it after an update.") {
                 CameraLoginRow()
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -323,7 +323,7 @@ struct SetupTab: View {
                 .buttonStyle(CueButton())
             }
             if let e = store.fileError {
-                Text("The file has a problem, so Churchfront Video is still using the last good setup: \(e)")
+                Text("The file has a problem, so Cue Live is still using the last good setup: \(e)")
                     .font(.sans(12, .semibold)).foregroundStyle(T.danger).fixedSize(horizontal: false, vertical: true)
             }
             if store.readOnly {
@@ -679,7 +679,7 @@ struct ShotEditor: View {
         DisclosureGroup(isExpanded: $open) {
             VStack(alignment: .leading, spacing: 6) {
                 if camera.shots.isEmpty {
-                    Text("No shots saved in Churchfront Video yet. Save one from the main window, or add one here from the camera as it is now.")
+                    Text("No shots saved in Cue Live yet. Save one from the main window, or add one here from the camera as it is now.")
                         .font(.sans(12)).foregroundStyle(T.inkSubtle)
                 }
                 ForEach($camera.shots) { $s in
@@ -774,7 +774,7 @@ struct StatusTab: View {
 
     var body: some View {
         Page {
-            PageHeader(title: "Status", purpose: "How Churchfront Video is talking to the switcher and cameras right now.") {
+            PageHeader(title: "Status", purpose: "How Cue Live is talking to the switcher and cameras right now.") {
                 Button("Copy report") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(StatusReport.text(booth), forType: .string)
@@ -905,7 +905,7 @@ enum StatusReport {
 
     /// Everything above as text.
     static func text(_ b: Booth) -> String {
-        var out = "Churchfront Video status, \(Date().formatted(date: .abbreviated, time: .standard))\n\nSWITCHER\n"
+        var out = "Cue Live status, \(Date().formatted(date: .abbreviated, time: .standard))\n\nSWITCHER\n"
         out += switcherRows(b).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
         out += "\n\nCAMERAS\n"
         out += b.ptz.cameras.map { c in cameraRows(c, b).map { "\($0.0): \($0.1)" }.joined(separator: "\n") }.joined(separator: "\n\n")
@@ -944,7 +944,7 @@ struct NDIPicker: View {
 }
 
 
-/// Setup > AI assistant: one button that adds Churchfront Video to the Claude desktop app.
+/// Setup > AI assistant: one button that adds Cue Live to the Claude desktop app.
 struct AssistantSetup: View {
     @State private var state = ClaudeConnect.state()
     @State private var note: String?
@@ -954,7 +954,7 @@ struct AssistantSetup: View {
         Card(title: "Claude") {
             switch state {
             case .runFromDownloads:
-                Text("Move Churchfront Video to your Applications folder and open it from there, then come back here to connect Claude.")
+                Text("Move Cue Live to your Applications folder and open it from there, then come back here to connect Claude.")
                     .font(.sans(13)).fixedSize(horizontal: false, vertical: true)
             case .noClaude:
                 Text("Install the Claude desktop app first. It's free.").font(.sans(13))
@@ -963,7 +963,7 @@ struct AssistantSetup: View {
                     Button("I've installed it") { state = ClaudeConnect.state() }.buttonStyle(CueButton())
                 }
             case .notConnected, .stalePath:
-                Text(state == .stalePath ? "Claude is connected to another copy of Churchfront Video. Connect it to this one." : "Claude isn't connected yet.")
+                Text(state == .stalePath ? "Claude is connected to another copy of Cue Live. Connect it to this one." : "Claude isn't connected yet.")
                     .font(.sans(13))
                 Button("Connect Claude") {
                     note = ClaudeConnect.connect()
