@@ -209,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AutoTracker.shared.attach()
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
-        if !booth.store.readOnly { ControlServer.shared.start(); StreamDecks.shared.start() }
+        if !booth.store.readOnly { ControlServer.shared.start(); StreamDecks.shared.start(); Updates.shared.start() }
         // For screenshots in self-tests: CUEVIDEO_VIEW=engineer or engineer:routing.
         if let v = env["CUEVIDEO_VIEW"] {
             let parts = v.split(separator: ":").map(String.init)
@@ -263,6 +263,9 @@ struct BoothCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { booth.show(.setup) }.keyboardShortcut(",")
+        }
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Updates.shared.checkFromMenu() }
         }
         CommandGroup(before: .sidebar) {
             Button("Operate") { booth.view = .operate }.keyboardShortcut("1")

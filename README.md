@@ -54,6 +54,14 @@ camera on Next's saved shots, mute an audio input or run a macro.
 Works with the Stream Deck (15 keys), Mini, XL, Neo and + (its keys, not its dials). Stream and
 Record aren't offered, because the app asks before stopping them.
 
+## Updates
+
+Cue Live asks GitHub for the newest version when it opens and every six hours, and shows
+**Update ready** in the top bar when there's one. It never installs anything by itself. Cue Live >
+Check for Updates asks right away. To publish one: raise the version in `build.sh`, run
+`./build.sh share`, upload the zip to the `cue-live` release in cueline-downloads, and only then
+change the release's name to the new version (the app reads the version from that name).
+
 ## Claude (MCP)
 
 `Cue Live.app/Contents/MacOS/cuevideo-mcp` is an MCP server with a tool for every

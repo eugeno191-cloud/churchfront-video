@@ -56,6 +56,7 @@ struct TopBar: View {
                 .help("Cue Live")
             PageTabs()
             LinkPill()
+            UpdateNotice()
             let down = ptz.cameras.filter { !$0.host.isEmpty && !ptz.online.contains($0.id) }
             let waiting = ptz.cameras.filter { ptz.online.contains($0.id) && !ptz.hasControl($0) }
             let problem = (down.isEmpty ? [] : ["\(down.map(\.name).joined(separator: ", ")) not answering"])
