@@ -49,11 +49,22 @@ struct TopBar: View {
     @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @ObservedObject var zowie = ZowietekLink.shared
+    @ObservedObject var updates = Updates.shared
+    @State private var width: CGFloat = 0
+
+    /// Room for the whole wordmark. A narrow window, or one with a warning or a notice to show, gets just the icon.
+    private var showsName: Bool {
+        let busy = atem.link != .online || updates.notice != nil || atem.state.ftbBlack[booth.me] ?? false
+            || ptz.cameras.contains { !$0.host.isEmpty && !(ptz.online.contains($0.id) && ptz.hasControl($0)) }
+        return width >= (busy ? 1800 : 1360)
+    }
 
     var body: some View {
         HStack(spacing: T.s3) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26).padding(.leading, 68)
-                .help("Cue Live")
+            Group {
+                if showsName { Wordmark(height: 36) } else { Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26) }
+            }
+            .padding(.leading, 68).help("Cue Live")
             PageTabs()
             LinkPill()
             UpdateNotice()
@@ -71,7 +82,7 @@ struct TopBar: View {
             Spacer(minLength: T.s2)
             TopMonitors()
             if zowie.active && !atem.simulated {
-                ZowietekButtons()
+                ZowietekButtons().layoutPriority(showsName ? 1 : 0)
             } else {
                 if atem.state.hasRecording {
                     StatusButton(title: atem.state.recording ? "Recording" : "Record", on: atem.state.recording, color: T.program) {
@@ -87,6 +98,24 @@ struct TopBar: View {
         .padding(.horizontal, T.s3)
         .frame(height: TopBar.height)
         .background(T.toolbar)
+        .background(GeometryReader { g in
+            Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
+        })
+    }
+}
+
+/// The Cue Live logo with its name, as drawn for dark backgrounds (Resources/Wordmark.png).
+struct Wordmark: View {
+    static let image = Bundle.main.url(forResource: "Wordmark", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    let height: CGFloat
+
+    var body: some View {
+        if let image = Self.image {
+            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: height)
+                .accessibilityLabel("Cue Live")
+        } else {
+            Text("Cue Live").font(.sans(height * 0.45, .bold))   // run without the app bundle
+        }
     }
 }
 
@@ -309,6 +338,7 @@ struct ConnectView: View {
     var body: some View {
         VStack(spacing: T.s4) {
             Spacer()
+            Wordmark(height: 72).padding(.bottom, T.s4)
             Text("Connect to your ATEM").font(.sans(26, .bold))
             Text("Cue Live talks to the switcher directly over your network. No Blackmagic software needed.\nFind the switcher's IP address in ATEM Setup under Network.")
                 .font(.sans(14)).foregroundStyle(T.inkMuted).multilineTextAlignment(.center)
