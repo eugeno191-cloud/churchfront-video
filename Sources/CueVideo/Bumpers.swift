@@ -321,7 +321,9 @@ final class BumperPlayer: ObservableObject {
     private func fadeBack(from screen: Screen) async {
         phase = .ending
         // Stopped while still fading in: wait for that, or the switcher would be left on the black screen.
-        while booth.atem.state.program[booth.me] != screen.input, Date() < fadeEnds { try? await Task.sleep(nanoseconds: 50_000_000) }
+        if booth.atem.state.program[booth.me] != screen.input, Date() < fadeEnds.addingTimeInterval(Self.slowFade) {
+            await fadeDone(to: screen.input, by: fadeEnds)
+        }
         fadeEnds = .distantPast
         await returnSwitcher(from: screen.input)
         screen.video.clear()
@@ -336,7 +338,7 @@ final class BumperPlayer: ObservableObject {
     func finish(_ done: @escaping () -> Void) {
         guard onScreen != nil else { done(); return }
         stop()
-        let giveUp = Date().addingTimeInterval(fadeSeconds + soundSeconds + 3)
+        let giveUp = Date().addingTimeInterval(2 * (fadeSeconds + Self.slowFade))
         func look() {
             if onScreen == nil || Date() > giveUp { done(); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: look)
@@ -506,10 +508,30 @@ final class BumperPlayer: ObservableObject {
             await sound.fadeOut(seconds: soundSeconds)
             let rest = fadeSeconds + 0.3 - Date().timeIntervalSince(started)
             if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
+            // Next is only touched once the switcher says the fade is over: changed during a fade, it
+            // would become what's Live.
+            await fadeDone(to: live, by: Date())
             if let next = returnTo.next, next != input, atem.state.preview[me] != next { atem.setPreview(next, me: me) }
         }
         // Someone moved on from the bumper already: still bring the sound back.
         await sound.fadeOut(seconds: soundSeconds)
+    }
+
+    /// How much longer than its mix rate says a fade may take: the rate counts frames, and at 24
+    /// or 25 a second they last longer than fadeSeconds has them.
+    private static let slowFade = 8.0
+
+    /// Waits for the switcher to say the fade to `input` is over. Gives up at `end` when no fade
+    /// is running, or a few seconds after it in any case.
+    @MainActor
+    private func fadeDone(to input: Int, by end: Date) async {
+        let atem = booth.atem, me = booth.me
+        while true {
+            let fading = atem.state.inTransition[me] ?? false
+            if atem.state.program[me] == input && !fading { return }
+            if Date() > end.addingTimeInterval(fading ? Self.slowFade : 0) { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
 
     /// What the bumper player did, for working out what went wrong at a service:

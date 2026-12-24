@@ -28,6 +28,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "Cue-Live-mac-${{ matrix.os }}", path: dist/Cue-Live-mac.zip }
-      - name: FreeShow bumper tests before this change
-        if: always()
-        run: git fetch -q --depth 1 origin cue-live && git worktree add -q /tmp/before FETCH_HEAD && cd /tmp/before && swift build --build-tests && for i in 1 2 3; do swift test --skip-build --filter 'BumperTests/|BumperSoundTests/' || true; done
