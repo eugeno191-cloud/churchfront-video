@@ -9,28 +9,25 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: swift build --build-tests
-      - run: swift test
-  before:
-    name: FreeShow bumper tests before this change
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: cue-live }
-      - run: swift build --build-tests
-      - run: for i in 1 2 3 4; do swift test --skip-build --filter 'BumperTests/' || true; done
-  trial:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: ./build.sh share
-      - run: shasum -a 256 dist/Cue-Live-mac.zip; ls -l dist; codesign -dv "Cue Live.app" 2>&1; lipo -archs "Cue Live.app/Contents/MacOS/CueVideo"
-      - run: .github/trial/trial.sh
+      - run: swift test --skip-build
+      - name: Build the app
+        if: always()
+        run: ./build.sh share && shasum -a 256 dist/Cue-Live-mac.zip && ls -l dist && lipo -archs "Cue Live.app/Contents/MacOS/CueVideo"
+      - name: Trial
+        if: always()
+        run: .github/trial/trial.sh
       - uses: actions/upload-artifact@v4
-        with: { name: Cue-Live-mac, path: dist/Cue-Live-mac.zip }
+        if: always()
+        with: { name: "Cue-Live-mac-${{ matrix.os }}", path: dist/Cue-Live-mac.zip }
+      - name: FreeShow bumper tests before this change
+        if: always()
+        run: git fetch -q --depth 1 origin cue-live && git worktree add -q /tmp/before FETCH_HEAD && cd /tmp/before && swift build --build-tests && for i in 1 2 3; do swift test --skip-build --filter 'BumperTests/|BumperSoundTests/' || true; done

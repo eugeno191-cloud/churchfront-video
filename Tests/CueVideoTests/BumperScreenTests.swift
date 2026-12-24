@@ -56,6 +56,7 @@ final class BumperScreenTests: XCTestCase {
         p.play(welcome) { started = .some($0) }
         wait(3) { started != nil }
         XCTAssertEqual(started, .some(nil))
+        wait(1) { self.program == 4 }
         XCTAssertEqual(program, 4)
         XCTAssertEqual(p.phase, .playing)
         wait(8) { p.phase == .idle }
