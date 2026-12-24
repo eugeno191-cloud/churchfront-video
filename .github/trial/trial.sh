@@ -44,9 +44,16 @@ python3 - "$S/config.json" <<'P'
 import json,sys
 c=json.load(open(sys.argv[1])); c["bumperScreen"]["on"]=False; c["freeshow"].update(host="127.0.0.1",input=2); json.dump(c,open(sys.argv[1],"w"))
 P
-open "Cue Live.app"; sleep 8; st freeshow-idle; shot 2 freeshow2
-call play_bumper '{"bumper":"Old one"}'; sleep 2; st freeshow-playing; call stop_bumper; sleep 5; st freeshow-stopped
-osascript -e 'tell application "Cue Live" to quit'; sleep 3; cat /tmp/freeshow.log | tail -15
+curl -s -m 5 -w ' curl took %{time_total}s, %{http_code}\n' -d '{"action":"get_cleared"}' http://127.0.0.1:5506/
+curl -sL -o /tmp/old.zip https://github.com/eugeno191-cloud/cueline-downloads/releases/download/cue-live/Cue-Live-mac.zip; mkdir -p /tmp/old; ditto -x -k /tmp/old.zip /tmp/old
+for APP in "/tmp/old/Cue Live.app" "Cue Live.app"; do
+  echo "---- $(defaults read "$(cd "$APP"; pwd)/Contents/Info" CFBundleShortVersionString)"
+  open "$APP"; sleep 8; st freeshow-idle
+  for n in 1 2; do call play_bumper '{"bumper":"Old one"}'; sleep 2; st "freeshow-playing-$n"; done
+  call stop_bumper; sleep 5; st freeshow-stopped
+  osascript -e 'tell application "Cue Live" to quit'; sleep 4; pgrep -x CueVideo && echo "STILL OPEN"
+  echo "freeshow heard:"; cat /tmp/freeshow.log | cut -d' ' -f1 | uniq -c; : > /tmp/freeshow.log
+done
 echo "== switcher"; grep -E 'CPvI|DAut|CPgI|DCut|CTPs' /tmp/atem.log
 echo "== bumpers.log"; cat ~/Library/Logs/CueVideo/bumpers.log
 defaults write org.localchurch.cuelive setupPage keys
