@@ -1,0 +1,14 @@
+name: Build and test
+on:
+  push:
+    branches: [claude/project-thread-mrjmms]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --build-tests
+      - run: swift test
