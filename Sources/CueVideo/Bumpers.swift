@@ -284,6 +284,7 @@ final class BumperPlayer: ObservableObject {
                 booth.fade()
                 fadeEnds = Date().addingTimeInterval(fadeSeconds + 0.3)
             }
+            try check()
             phase = .playing
             timeLeft = video.timeLeft
             log("\(b.name) on air from the second screen")
