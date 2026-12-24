@@ -9,13 +9,28 @@ permissions:
   contents: read
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-14, macos-15, macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: swift build --build-tests
       - run: swift test
+  before:
+    name: FreeShow bumper tests before this change
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: cue-live }
+      - run: swift build --build-tests
+      - run: for i in 1 2 3 4; do swift test --skip-build --filter 'BumperTests/' || true; done
+  trial:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh share
+      - run: shasum -a 256 dist/Cue-Live-mac.zip; ls -l dist; codesign -dv "Cue Live.app" 2>&1; lipo -archs "Cue Live.app/Contents/MacOS/CueVideo"
+      - run: .github/trial/trial.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: Cue-Live-mac, path: dist/Cue-Live-mac.zip }

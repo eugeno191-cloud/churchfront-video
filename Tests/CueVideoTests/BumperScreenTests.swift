@@ -59,6 +59,7 @@ final class BumperScreenTests: XCTestCase {
         XCTAssertEqual(program, 4)
         XCTAssertEqual(p.phase, .playing)
         wait(8) { p.phase == .idle }
+        wait(1) { self.preview == 2 }   // the switcher's answer comes a moment after
         XCTAssertEqual(program, 1)
         XCTAssertEqual(preview, 2)
         XCTAssertEqual(s.clears, 1)
@@ -91,6 +92,7 @@ final class BumperScreenTests: XCTestCase {
         XCTAssertEqual(s.clears, 0)
         p.stop()
         wait(5) { p.phase == .idle }
+        wait(1) { self.preview == 2 }
         XCTAssertEqual(program, 1, "back to what was Live before the first")
         XCTAssertEqual(preview, 2)
     }
