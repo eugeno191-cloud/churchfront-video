@@ -70,7 +70,7 @@ final class BumperScreenTests: XCTestCase {
     func testStopEndsALoop() {
         let s = FakeScreen(), p = player(s)
         p.play(splash)
-        wait(3) { p.phase == .playing }
+        wait(3) { p.phase == .playing && self.program == 4 }
         wait(3) { false }
         XCTAssertEqual(p.phase, .playing)
         p.stop()
@@ -102,7 +102,7 @@ final class BumperScreenTests: XCTestCase {
         let s = FakeScreen(), p = player(s)
         s.length = 30
         p.play(splash)
-        wait(3) { p.phase == .playing }
+        wait(3) { p.phase == .playing && self.program == 4 }
         s.refuse = "File missing"
         var said: String?? = .none
         p.play(welcome) { said = .some($0) }
@@ -130,7 +130,7 @@ final class BumperScreenTests: XCTestCase {
         let s = FakeScreen(), p = player(s)
         s.length = 30
         p.play(welcome)
-        wait(3) { p.phase == .playing }
+        wait(3) { p.phase == .playing && self.program == 4 }
         s.lost = true
         wait(5) { p.phase == .idle }
         XCTAssertEqual(program, 1)
@@ -144,7 +144,7 @@ final class BumperScreenTests: XCTestCase {
         XCTAssertTrue(done, "nothing playing: at once")
         done = false
         p.play(splash)
-        wait(3) { p.phase == .playing }
+        wait(3) { p.phase == .playing && self.program == 4 }
         p.finish { done = true }
         XCTAssertFalse(done)
         wait(8) { done }

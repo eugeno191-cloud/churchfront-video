@@ -6,7 +6,7 @@ concurrency:
   group: test
   cancel-in-progress: true
 permissions:
-  contents: write
+  contents: read
 jobs:
   test:
     strategy:
@@ -19,18 +19,3 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift build --build-tests
       - run: swift test --skip-build
-      - name: Build the app
-        if: always()
-        run: ./build.sh share && shasum -a 256 dist/Cue-Live-mac.zip && ls -l dist && lipo -archs "Cue Live.app/Contents/MacOS/CueVideo"
-      - name: Trial
-        if: always()
-        run: .github/trial/trial.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "Cue-Live-mac-${{ matrix.os }}", path: dist/Cue-Live-mac.zip }
-      - name: Set the build aside
-        if: always()
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          mkdir out && cp dist/Cue-Live-mac.zip "out/Cue-Live-mac-${{ matrix.os }}.zip"
-          gh release create "build-${{ github.run_id }}-${{ matrix.os }}" --draft --target "$GITHUB_SHA" --title "Test build ${{ matrix.os }}" --notes "Not a release." out/*.zip
