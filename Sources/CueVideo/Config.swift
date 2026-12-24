@@ -129,10 +129,43 @@ struct FreeShowSetup: Codable, Equatable {
     }
 }
 
-/// A short video FreeShow plays full screen, such as a welcome or countdown.
+/// Cue Live's own bumper player, for setups without FreeShow: bumpers play full screen on a
+/// second display of this Mac, whose HDMI feeds a switcher input:
+/// { "on": true, "display": "...", "input": 4, "sound": "...", "bumpers": [ { "name": "Welcome", "path": "/Users/booth/Movies/welcome.mp4" } ] }.
+/// Its bumpers are its own, as FreeShow's paths are on the FreeShow computer.
+struct BumperScreenSetup: Codable, Equatable {
+    /// Bumpers play here instead of in FreeShow.
+    var on = false
+    /// The display's id (chosen in Setup), and its name for saying which one is missing.
+    var display = ""
+    var displayName = ""
+    /// The switcher input the display feeds. 0: not chosen yet.
+    var input = 0
+    /// The sound output's id. Empty: the Mac's own sound output.
+    var sound = ""
+    var bumpers: [Bumper] = []
+
+    init(on: Bool = false, display: String = "", displayName: String = "", input: Int = 0, sound: String = "", bumpers: [Bumper] = []) {
+        self.on = on; self.display = display; self.displayName = displayName
+        self.input = input; self.sound = sound; self.bumpers = bumpers
+    }
+
+    private enum Keys: String, CodingKey { case on, display, displayName, input, sound, bumpers }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? false
+        display = try c.decodeIfPresent(String.self, forKey: .display) ?? ""
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+        input = try c.decodeIfPresent(Int.self, forKey: .input) ?? 0
+        sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
+        bumpers = try c.decodeIfPresent([Bumper].self, forKey: .bumpers) ?? []
+    }
+}
+
+/// A short video played full screen, such as a welcome or countdown.
 struct Bumper: Codable, Hashable, Identifiable {
     var name: String
-    /// Where the file is on the FreeShow computer.
+    /// Where the file is: on the FreeShow computer, or on this Mac for the second screen.
     var path: String
     /// Plays over and over until stopped (or another bumper takes over), instead of once.
     var loop = false
@@ -278,6 +311,10 @@ struct CueConfig: Codable, Equatable {
     var zowietek = ZowietekSetup()
     /// FreeShow, for the operator's bumper buttons.
     var freeshow = FreeShowSetup()
+    /// Cue Live's own bumper player, on a second display.
+    var bumperScreen = BumperScreenSetup()
+    /// The bumpers the buttons play: the second screen's when it's the player, or FreeShow's.
+    var activeBumpers: [Bumper] { bumperScreen.on ? bumperScreen.bumpers : (freeshow.host.isEmpty ? [] : freeshow.bumpers) }
     /// The faders on the Operate page, left to right. Left out: every input whose audio is
     /// on or follows video, and the XLR and RCA inputs.
     var audio: [AudioChannel]?
@@ -286,7 +323,7 @@ struct CueConfig: Codable, Equatable {
 
     init() {}
 
-    private enum Keys: String, CodingKey { case atemHost, me, sources, cameras, keys, trackSpeed, ptzSpeed, trackTilt, trackZoom, mixNames, pictures, screens, routes, framing, trackTuning, zowietek, freeshow, audio, streamDeck }
+    private enum Keys: String, CodingKey { case atemHost, me, sources, cameras, keys, trackSpeed, ptzSpeed, trackTilt, trackZoom, mixNames, pictures, screens, routes, framing, trackTuning, zowietek, freeshow, bumperScreen, audio, streamDeck }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -307,6 +344,7 @@ struct CueConfig: Codable, Equatable {
         trackTuning = try c.decodeIfPresent(TrackTuning.self, forKey: .trackTuning) ?? TrackTuning()
         zowietek = try c.decodeIfPresent(ZowietekSetup.self, forKey: .zowietek) ?? ZowietekSetup()
         freeshow = try c.decodeIfPresent(FreeShowSetup.self, forKey: .freeshow) ?? FreeShowSetup()
+        bumperScreen = try c.decodeIfPresent(BumperScreenSetup.self, forKey: .bumperScreen) ?? BumperScreenSetup()
         audio = try c.decodeIfPresent([AudioChannel].self, forKey: .audio)
         streamDeck = try c.decodeIfPresent(StreamDeckSetup.self, forKey: .streamDeck) ?? StreamDeckSetup()
     }

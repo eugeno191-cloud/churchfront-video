@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import AVFoundation
+import UniformTypeIdentifiers
 import CueATEM
 
 // MARK: - Full switcher page
@@ -46,7 +48,7 @@ enum SetupPage: String, CaseIterable, Identifiable {
         switch self {
         case .switcher: return "Where the ATEM is, and which mix the operator runs."
         case .sources: return "The tiles the operator can put on Next, left to right."
-        case .keys: return "On and off buttons under Fade and Cut, such as lower thirds, and FreeShow bumper videos."
+        case .keys: return "On and off buttons under Fade and Cut, such as lower thirds, and bumper videos."
         case .deck: return "Run the switcher from an Elgato Stream Deck plugged into this Mac."
         case .cameras: return "The PTZ cameras, the switcher input each one feeds, and their saved shots."
         case .tracking: return "How auto tracking follows a person."
@@ -85,7 +87,7 @@ struct SetupTab: View {
             switch page {
             case .switcher: switcher; ZowietekCard()
             case .sources: sources
-            case .keys: keyButtons; FreeShowCard()
+            case .keys: keyButtons; BumperSetup()
             case .deck: StreamDeckPage()
             case .cameras: cameras
             case .tracking: tracking
@@ -437,6 +439,167 @@ struct ZowietekCard: View {
             var set = Set(c.zowietek.streams ?? all)
             if on { set.insert(index) } else { set.remove(index) }
             c.zowietek.streams = set.isSuperset(of: all) ? nil : all.filter(set.contains)
+        }
+    }
+}
+
+/// Which player the bumpers use, and that player's setup. Each keeps its own bumpers, so
+/// changing back brings the others back as they were.
+struct BumperSetup: View {
+    @EnvironmentObject var store: ConfigStore
+    @ObservedObject private var bumpers = BumperPlayer.shared
+
+    var body: some View {
+        Card(title: "Bumper player",
+             help: "What plays the Stream videos buttons. FreeShow plays them on the FreeShow computer. A second screen on this Mac needs no FreeShow: Cue Live plays the video full screen on a display output that's plugged into a switcher input.") {
+            Picker("", selection: Binding(get: { store.config.bumperScreen.on }, set: { v in store.update { $0.bumperScreen.on = v } })) {
+                Text("FreeShow").tag(false)
+                Text("Second screen on this Mac").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 380)
+            .disabled(bumpers.phase != .idle)
+        }
+        .frame(maxWidth: 760, alignment: .leading)
+        if store.config.bumperScreen.on { BumperScreenCard() } else { FreeShowCard() }
+    }
+}
+
+/// Cue Live's own bumper player: the display, its switcher input, where the sound goes, and the videos.
+struct BumperScreenCard: View {
+    @EnvironmentObject var store: ConfigStore
+    @ObservedObject private var screen = BumperScreen.shared
+    @ObservedObject private var bumpers = BumperPlayer.shared
+    @State private var outputs = SoundOutputs.all()
+    @State private var macSound = SoundOutputs.macDefault()
+    @State private var newName = ""
+    @State private var note: String?
+    @State private var testNote: String?
+
+    private var setup: BumperScreenSetup { store.config.bumperScreen }
+
+    var body: some View {
+        Card(title: "Second screen bumpers",
+             help: "Plug a display output of this Mac into a free switcher input and set it to extend, not mirror, in the Mac's display settings; 1920 x 1080 is best. Cue Live keeps that screen black and plays bumpers on it, so nothing else can use it meanwhile. Turn that input's sound on in the switcher, or set it to follow video.") {
+            Group {
+                row("Screen") {
+                    Picker("", selection: Binding(get: { setup.display }, set: choose)) {
+                        Text("Choose a screen").tag("")
+                        ForEach(screen.displays) { d in Text("\(d.name) (\(d.size))").tag(d.id) }
+                        if !setup.display.isEmpty, !screen.displays.contains(where: { $0.id == setup.display }) {
+                            Text("\(setup.displayName) (not connected)").tag(setup.display)
+                        }
+                    }
+                    .labelsHidden().frame(width: 320)
+                    Button(screen.testing ? "Hide test picture" : "Show test picture") { test() }.buttonStyle(CueButton())
+                        .disabled(screen.trouble != nil || setup.display.isEmpty)
+                }
+                if let t = screen.trouble ?? testNote { row("") { warning(t) } }
+                row("Plugged into input") {
+                    Stepper(value: Binding(get: { setup.input }, set: { v in store.update { $0.bumperScreen.input = max(1, v) } }), in: 0...9999) {
+                        Text(setup.input > 0 ? "\(setup.input): \(store.label(setup.input, Booth.shared.atem.state))" : "Not chosen").font(.sans(13))
+                    }
+                }
+                row("Sound goes to") {
+                    Picker("", selection: Binding(get: { setup.sound }, set: { v in store.update { $0.bumperScreen.sound = v } })) {
+                        Text("The Mac's own sound output").tag("")
+                        ForEach(outputs) { o in Text(o.name).tag(o.id) }
+                        if !setup.sound.isEmpty, !outputs.contains(where: { $0.id == setup.sound }) { Text("Not connected").tag(setup.sound) }
+                    }
+                    .labelsHidden().frame(width: 320)
+                }
+                if !setup.sound.isEmpty, setup.sound == macSound {
+                    row("") { warning("The Mac's own sound goes there too, so alerts and other apps would be heard on the stream. Choose another output in the Mac's sound settings.") }
+                }
+            }
+            .disabled(bumpers.phase != .idle)
+            row("Bumpers") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(setup.bumpers.enumerated()), id: \.element.id) { i, b in
+                        HStack(spacing: T.s2) {
+                            Text(b.name).font(.sans(13, .semibold)).frame(width: 140, alignment: .leading).lineLimit(1)
+                            Text((b.path as NSString).lastPathComponent).font(.system(size: 11, design: .monospaced)).foregroundStyle(T.inkMuted)
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 240, alignment: .leading).help(b.path)
+                            if BumperScreen.missing(b.path) { warning("File missing") }
+                            Toggle("Loop", isOn: Binding(get: { b.loop }, set: { v in change(b) { $0.loop = v } }))
+                                .toggleStyle(.checkbox).font(.sans(12))
+                                .help("Play \(b.name) over and over until its button is pressed again (or another bumper is), instead of once")
+                            Toggle("Video sound only", isOn: Binding(get: { b.fadeSound }, set: { v in change(b) { $0.fadeSound = v } }))
+                                .toggleStyle(.checkbox).font(.sans(12))
+                                .help("While \(b.name) plays, fade the other sound (mics, sound board) down so only the video is heard, and back up when it ends. Not on ATEM Mini and other switchers with Fairlight audio: mute the mics there by hand.")
+                            Button { store.update { $0.bumperScreen.bumpers.removeAll { $0.id == b.id } } } label: { Image(systemName: "trash") }
+                                .buttonStyle(.borderless).foregroundStyle(T.danger).help("Remove \(b.name)")
+                        }
+                        .disabled(bumpers.current?.id == b.id)
+                    }
+                    HStack(spacing: T.s2) {
+                        TextField("Name, such as Welcome", text: $newName).textFieldStyle(CueFieldStyle()).frame(width: 180)
+                        Button("Choose video…") { add() }.buttonStyle(CueButton())
+                        if let note { Text(note).font(.sans(12)).foregroundStyle(T.inkMuted).fixedSize(horizontal: false, vertical: true) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 760, alignment: .leading)
+        .onAppear { screen.sync(); look() }
+        .onDisappear { screen.endTest() }
+        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in look() }
+    }
+
+    /// The sound outputs, which come and go with displays.
+    private func look() {
+        let all = SoundOutputs.all(), mac = SoundOutputs.macDefault()
+        if all != outputs { outputs = all }
+        if mac != macSound { macSound = mac }
+    }
+
+    private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: T.s3) {
+            Text(label).font(.sans(12, .semibold)).foregroundStyle(T.inkMuted).frame(width: 130, alignment: .leading)
+            content()
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func warning(_ s: String) -> some View {
+        Text(s).font(.sans(12, .semibold)).foregroundStyle(T.warning).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func change(_ b: Bumper, _ edit: (inout Bumper) -> Void) {
+        store.update { c in if let i = c.bumperScreen.bumpers.firstIndex(where: { $0.id == b.id }) { edit(&c.bumperScreen.bumpers[i]) } }
+    }
+
+    /// Takes a display, and its own sound output when it has one of the same name.
+    private func choose(_ id: String) {
+        look()
+        let d = screen.displays.first { $0.id == id }
+        store.update { c in
+            c.bumperScreen.display = id
+            c.bumperScreen.displayName = d?.name ?? ""
+            if let o = outputs.first(where: { $0.name == d?.name }) { c.bumperScreen.sound = o.id }
+        }
+    }
+
+    private func test() {
+        testNote = nil
+        let live = Booth.shared.atem.state.program.values.contains(setup.input)
+        guard screen.testing || !live else { testNote = "That input is Live now, so the test picture would go on air."; return }
+        screen.toggleTest()
+    }
+
+    private func add() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.movie]
+        p.allowsMultipleSelection = false
+        p.message = "Choose a bumper video. It plays from where it is, so keep it there."
+        guard p.runModal() == .OK, let url = p.url else { return }
+        let typed = newName.trimmingCharacters(in: .whitespaces)
+        let name = typed.isEmpty ? url.deletingPathExtension().lastPathComponent : typed
+        guard !setup.bumpers.contains(where: { $0.name.lowercased() == name.lowercased() }) else { note = "There's already a bumper called \(name)."; return }
+        note = "Checking the video…"
+        Task { @MainActor in
+            guard (try? await AVURLAsset(url: url).load(.isPlayable)) == true else { note = "This Mac can't play that file. An MP4 or MOV works best."; return }
+            store.update { $0.bumperScreen.bumpers.append(Bumper(name: name, path: url.path)) }
+            newName = ""; note = nil
         }
     }
 }
