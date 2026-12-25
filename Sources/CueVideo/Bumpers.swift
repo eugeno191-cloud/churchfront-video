@@ -138,7 +138,8 @@ enum LocalFreeShow {
     }
 }
 
-/// Plays a bumper: FreeShow starts the video, the switcher fades to FreeShow's input once it's
+/// Plays a bumper, in FreeShow or on this Mac's second screen (BumperScreen). With FreeShow:
+/// FreeShow starts the video, the switcher fades to FreeShow's input once it's
 /// running, and fades back to what was Live when it's about to end (or when stopped). Next is
 /// put back as it was. If the video never starts, the switcher isn't touched.
 ///
@@ -163,6 +164,13 @@ final class BumperPlayer: ObservableObject {
     private let session: URLSession?
     private let password: () -> String?
     private let setupOverride: (() -> FreeShowSetup)?
+    private let screenOverride: (() -> Screen?)?
+    typealias Screen = (video: ScreenVideo, input: Int)
+    /// The second screen, while a bumper is on it (or starting there); nil when FreeShow plays.
+    private var onScreen: Screen?
+    /// When the fade to the second screen will be done. Until then the switcher still calls the
+    /// source before it Live.
+    private var fadeEnds = Date.distantPast
     /// Bumped to call off whatever the play loop is doing (Stop, or another bumper).
     private var run = 0
     /// Runs that another bumper took over from: they leave everything to it.
@@ -182,11 +190,19 @@ final class BumperPlayer: ObservableObject {
     /// `setup` replaces the app's setup (for tests, which must never touch the real setup file).
     init(booth: Booth = .shared, session: URLSession? = nil,
          password: @escaping () -> String? = { SavedLogin.freeshow.load()?.password },
-         setup: (() -> FreeShowSetup)? = nil) {
+         setup: (() -> FreeShowSetup)? = nil, screen: (() -> Screen?)? = nil) {
         self.booth = booth
         self.session = session
         self.password = password
         self.setupOverride = setup
+        self.screenOverride = screen
+    }
+
+    /// The second screen, when Setup plays bumpers there rather than in FreeShow.
+    private var screen: Screen? {
+        if let screenOverride { return screenOverride() }
+        let s = booth.store.config.bumperScreen
+        return setupOverride == nil && s.on ? (video: BumperScreen.shared, input: s.input) : nil
     }
 
     var setup: FreeShowSetup { setupOverride?() ?? booth.store.config.freeshow }
@@ -206,7 +222,16 @@ final class BumperPlayer: ObservableObject {
     /// Plays a bumper, or switches to it if another is playing. Calls back on the main thread
     /// once it's on air (nil) or with what went wrong.
     func play(_ b: Bumper, started: ((String?) -> Void)? = nil) {
-        guard let client else { started?("FreeShow isn't set up. Add its address in Setup."); return }
+        let screen = self.screen, client = screen == nil ? self.client : nil
+        guard screen != nil || client != nil else { started?("FreeShow isn't set up. Add its address in Setup."); return }
+        // Found out before anything changes, so a bumper already on air carries on.
+        if let screen, phase != .ending, b != current || phase == .idle, let why = whyNot(b, screen) {
+            log("\(b.name) can't play: \(why)")
+            problem = why; started?(why); return
+        }
+        if phase != .idle, (screen == nil) != (onScreen == nil) {
+            started?("The bumper player was just changed in Setup. Stop the bumper that's playing first."); return
+        }
         switch phase {
         case .idle: break
         case .starting, .playing:
@@ -218,7 +243,107 @@ final class BumperPlayer: ObservableObject {
         let r = run
         current = b; phase = .starting; timeLeft = nil; problem = nil
         log("pressed \(b.name)\(b.loop ? " (loops)" : "")\(b.fadeSound ? " (sound to the video)" : "")")
-        queue { await self.perform(b, r, client, started: started) }
+        if let screen {
+            onScreen = screen
+            queue { await self.perform(b, r, on: screen, started: started) }
+        } else if let client {
+            queue { await self.perform(b, r, client, started: started) }
+        }
+    }
+
+    private func whyNot(_ b: Bumper, _ screen: Screen) -> String? {
+        if screen.input <= 0 { return "Choose the switcher input the second screen feeds, in Setup." }
+        let inputs = booth.atem.state.inputs
+        if !booth.atem.simulated, !inputs.isEmpty, inputs[screen.input] == nil { return "The switcher has no input \(screen.input). Check the second screen's input in Setup." }
+        return screen.video.whyNot(b.path)
+    }
+
+    /// Plays a bumper on this Mac's second screen: the same steps as with FreeShow, with nothing
+    /// to lock or clear there.
+    @MainActor
+    private func perform(_ b: Bumper, _ r: Int, on screen: Screen, started: ((String?) -> Void)?) async {
+        let atem = booth.atem, me = booth.me, video = screen.video, input = screen.input
+        var told = false
+        func tell(_ why: String?) { if !told { told = true; started?(why) } }
+        func check() throws { if r != run { throw CalledOff() } }
+        do {
+            try check()
+            // Taking over from a bumper still out keeps where the switcher was before the first.
+            if !videoOut { returnTo = (atem.state.program[me], atem.state.preview[me]) }
+            videoOut = true
+            try video.start(b.path, loop: b.loop)
+            let giveUp = Date().addingTimeInterval(Self.startWait)
+            while try !video.running() {
+                guard Date() < giveUp else { throw ScreenVideoError.didNotStart }
+                try await Task.sleep(nanoseconds: 50_000_000)
+                try check()
+            }
+            if atem.state.program[me] != input {
+                atem.setPreview(input, me: me)
+                try await Task.sleep(nanoseconds: 80_000_000)
+                booth.fade()
+                fadeEnds = Date().addingTimeInterval(fadeSeconds + 0.3)
+            }
+            try check()
+            phase = .playing
+            timeLeft = video.timeLeft
+            log("\(b.name) on air from the second screen")
+            tell(nil)
+            if b.fadeSound { await sound.fadeIn(video: input, seconds: soundSeconds) }
+            else { await sound.fadeOut(seconds: soundSeconds) }
+            // The end by the clock too, in case the video stalls.
+            let end = Date().addingTimeInterval((video.timeLeft ?? 0) + 1)
+            while true {
+                try check()
+                if video.lost { throw ScreenVideoError.displayLost }
+                if !b.loop {
+                    let left = video.timeLeft ?? 0
+                    timeLeft = left
+                    if left <= fadeSeconds + 0.2 || Date() >= end { break }
+                }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            await fadeBack(from: screen)
+        } catch is CalledOff {
+            tell(replaced.contains(r) ? "Another bumper took over." : "Stopped before it went on air.")
+        } catch {
+            guard r == run else { tell(replaced.contains(r) ? "Another bumper took over." : "Stopped before it went on air."); return }
+            let why = (error as? ScreenVideoError)?.description ?? "\(error)"
+            log("\(b.name) failed: \(why)")
+            problem = why
+            await fadeBack(from: screen)
+            tell(why)
+        }
+    }
+
+    /// Fades back from the second screen, then puts it back to black.
+    @MainActor
+    private func fadeBack(from screen: Screen) async {
+        phase = .ending
+        // Stopped while still fading in: wait for that, or the switcher would be left on the black screen.
+        if booth.atem.state.program[booth.me] != screen.input, Date() < fadeEnds.addingTimeInterval(Self.slowFade) {
+            await fadeDone(to: screen.input, by: fadeEnds)
+        }
+        fadeEnds = .distantPast
+        await returnSwitcher(from: screen.input)
+        screen.video.clear()
+        videoOut = false
+        onScreen = nil
+        reset()
+        log("ended")
+    }
+
+    /// Before Cue Live quits: ends a bumper on the second screen, since that screen goes away with
+    /// the app, then calls back. A bumper in FreeShow plays on without Cue Live.
+    func finish(_ done: @escaping () -> Void) {
+        guard onScreen != nil else { done(); return }
+        stop()
+        let giveUp = Date().addingTimeInterval(2 * (fadeSeconds + Self.slowFade))
+        func look() {
+            if onScreen == nil || Date() > giveUp { done(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: look)
+        }
+        look()
     }
 
     /// Bumper work runs one piece at a time: a switch or a stop waits for what's running to
@@ -345,17 +470,33 @@ final class BumperPlayer: ObservableObject {
 
     /// Ends the bumper now: fades back to what was Live and clears the video in FreeShow.
     func stop() {
-        guard phase == .starting || phase == .playing, let client else { return }
+        guard phase == .starting || phase == .playing else { return }
+        let screen = onScreen, client = self.client
+        guard screen != nil || client != nil else { return }
         run += 1
         phase = .ending
         log("stop pressed")
-        queue { await self.fadeBack(client) }
+        if let screen { queue { await self.fadeBack(from: screen) } }
+        else if let client { queue { await self.fadeBack(client) } }
     }
 
     /// Fades back (if the bumper is still what's Live), clears the video and puts FreeShow back.
     @MainActor
     private func fadeBack(_ client: FreeShowClient, clear: Bool = true) async {
-        let atem = booth.atem, me = booth.me, input = setup.input
+        await returnSwitcher(from: setup.input)
+        // Clear only the stream: the projector is locked again first, so its background stays.
+        await takeStreamBack(client)
+        if clear && videoOut { try? await client.clearBackground() }
+        videoOut = false
+        await putBack(client)
+        reset()
+        log("ended")
+    }
+
+    /// Fades back to what was Live before the bumper, puts Next back and brings the sound up.
+    @MainActor
+    private func returnSwitcher(from input: Int) async {
+        let atem = booth.atem, me = booth.me
         phase = .ending
         // Only fade if the bumper is still what's Live: someone may have moved on already.
         if atem.state.program[me] == input, let live = returnTo.live, live != input {
@@ -367,17 +508,30 @@ final class BumperPlayer: ObservableObject {
             await sound.fadeOut(seconds: soundSeconds)
             let rest = fadeSeconds + 0.3 - Date().timeIntervalSince(started)
             if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
+            // Next is only touched once the switcher says the fade is over: changed during a fade, it
+            // would become what's Live.
+            await fadeDone(to: live, by: Date())
             if let next = returnTo.next, next != input, atem.state.preview[me] != next { atem.setPreview(next, me: me) }
         }
         // Someone moved on from the bumper already: still bring the sound back.
         await sound.fadeOut(seconds: soundSeconds)
-        // Clear only the stream: the projector is locked again first, so its background stays.
-        await takeStreamBack(client)
-        if clear && videoOut { try? await client.clearBackground() }
-        videoOut = false
-        await putBack(client)
-        reset()
-        log("ended")
+    }
+
+    /// How much longer than its mix rate says a fade may take: the rate counts frames, and at 24
+    /// or 25 a second they last longer than fadeSeconds has them.
+    private static let slowFade = 8.0
+
+    /// Waits for the switcher to say the fade to `input` is over. Gives up at `end` when no fade
+    /// is running, or a few seconds after it in any case.
+    @MainActor
+    private func fadeDone(to input: Int, by end: Date) async {
+        let atem = booth.atem, me = booth.me
+        while true {
+            let fading = atem.state.inTransition[me] ?? false
+            if atem.state.program[me] == input && !fading { return }
+            if Date() > end.addingTimeInterval(fading ? Self.slowFade : 0) { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
 
     /// What the bumper player did, for working out what went wrong at a service:

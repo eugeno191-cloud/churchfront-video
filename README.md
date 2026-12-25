@@ -6,7 +6,7 @@ camera previews. Native macOS 14+, SwiftUI.
 Cue Live is a modified version of [Churchfront Video](https://github.com/Churchfront/churchfront-video),
 Copyright 2026 Churchfront LLC, under the Apache License 2.0. It isn't affiliated with, supported
 by or endorsed by Churchfront LLC. What's different here: the name and icon, Stream Deck support,
-the audio mixer, FreeShow bumpers, the Preaching button and pictures on saved shots.
+the audio mixer, bumper videos (in FreeShow or on a second screen), the Preaching button and pictures on saved shots.
 
 - `Sources/CueATEM`: the shared engine. `ATEM.swift` speaks the ATEM network
   protocol (UDP 9910) with two-way state; `PTZ.swift` drives Canon cameras over
@@ -42,6 +42,19 @@ Everything set up in the app is saved as plain JSON in
 M/E volunteers run, the source row, key buttons, cameras and each camera's saved
 shots. The app picks up edits to the file within a second, so a person or Claude
 can set Cue Live up by editing it. The camera admin login is never in this file.
+
+## Bumper videos
+
+The Stream videos buttons play a video, fade the switcher to it, and fade back at the end. In
+Setup > Key buttons, choose what plays them:
+
+- **FreeShow**, over its API, on the FreeShow computer.
+- **Second screen on this Mac**, with no FreeShow: a display output plugged into a switcher input
+  (extended, not mirrored, 1080p for choice). Cue Live keeps that screen black and plays MP4 and
+  MOV files on it. Turn the input's sound on in the switcher. "Video sound only" doesn't
+  work on switchers with Fairlight audio, such as the ATEM Mini.
+
+What each bumper did is in `~/Library/Logs/CueVideo/bumpers.log`.
 
 ## Stream Deck
 

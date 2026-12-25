@@ -167,6 +167,8 @@ final class Booth: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
 
+    private var quitting = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.setActivationPolicy(.regular)
@@ -207,6 +209,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ShotPictures.shared.capture(c, shot: shot)
         }
         AutoTracker.shared.attach()
+        // The second screen for bumpers, if Setup has one. Not in self-tests.
+        if !booth.store.readOnly { BumperScreen.shared.attach(booth.store) }
+        // The black window on the second screen mustn't keep the app open once its own window is closed.
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] n in
+            guard (n.object as? NSWindow)?.title == Booth.mainWindowTitle else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                let open = NSApp.windows.contains { $0.title == Booth.mainWindowTitle && ($0.isVisible || $0.isMiniaturized) }
+                if !open, self?.quitting == false { NSApp.terminate(nil) }
+            }
+        }
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
         if !booth.store.readOnly { ControlServer.shared.start(); StreamDecks.shared.start(); Updates.shared.start() }
@@ -229,7 +241,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AutoTracker.shared.stopAll()
         Booth.shared.ptz.stopAllManual()
         StreamDecks.shared.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.reply(toApplicationShouldTerminate: true) }
+        quitting = true
+        // A bumper on the second screen ends first, so the switcher isn't left on a desktop.
+        BumperPlayer.shared.finish {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.reply(toApplicationShouldTerminate: true) }
+        }
         return .terminateLater
     }
 

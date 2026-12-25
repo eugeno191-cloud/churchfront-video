@@ -79,7 +79,7 @@ final class DeckKeys {
         let c = setup()
         var flow = sources.map { "source:\($0.input)" } + c.keys.map { "key:\($0.label)" }
         if preaching.macros != nil { flow.append("preaching") }
-        if !c.freeshow.host.isEmpty { flow += c.freeshow.bumpers.map { "bumper:\($0.name)" } }
+        flow += c.activeBumpers.map { "bumper:\($0.name)" }
         flow.append("black")
         let n = model.keys, fade = n - model.columns, cut = fade + 1
         // The Neo has its own page buttons, so it needs no More key.
@@ -105,7 +105,7 @@ final class DeckKeys {
         var onOff = c.keys.map { ("key:\($0.label)", $0.label) }
         if preaching.macros != nil { onOff.append(("preaching", "Preaching")) }
         out.append(("On / Off", onOff))
-        out.append(("Stream videos", c.freeshow.bumpers.map { ("bumper:\($0.name)", $0.name) }))
+        out.append(("Stream videos", c.activeBumpers.map { ("bumper:\($0.name)", $0.name) }))
         out.append(("Camera on Next", (1...8).map { ("shot:\($0)", "Saved shot \($0)") }))
         out.append(("Mute", AudioChannels.list(c.audio, s.audio).map { ("mute:\($0.input)", AudioChannels.name($0, s, booth.store)) }))
         out.append(("Macros", s.macros.keys.sorted().map { ("macro:\(s.macros[$0] ?? "")", s.macros[$0] ?? "") }.filter { !$0.1.isEmpty }))
@@ -222,7 +222,7 @@ final class DeckKeys {
         return (String(id[..<i]), String(id[id.index(after: i)...]))
     }
     private func key(_ label: String, _ c: CueConfig) -> KeyButton? { c.keys.first { $0.label == label } }
-    private func bumper(_ name: String, _ c: CueConfig) -> Bumper? { c.freeshow.bumpers.first { $0.name == name } }
+    private func bumper(_ name: String, _ c: CueConfig) -> Bumper? { c.activeBumpers.first { $0.name == name } }
     private func macro(_ name: String) -> Int? { booth.atem.state.macros.filter { $0.value == name }.keys.min() }
     private func shot(_ n: Int, _ cam: PTZCamera) -> DeckItem? {
         let items = ShotDeckState.shared.items(cam, booth.ptz)

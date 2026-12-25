@@ -734,15 +734,15 @@ struct TakePanel: View {
                     }
                 }
             }
-            // 3. Stream videos: bumper videos in FreeShow, stream only. One press plays it and
+            // 3. Stream videos: bumper videos, in FreeShow or on the second screen. One press plays it and
             // fades to it, and it fades back by itself at the end. Pressed again while it plays,
             // it ends early; another bumper pressed while one plays takes over.
-            if !store.config.freeshow.host.isEmpty && !store.config.freeshow.bumpers.isEmpty {
+            if !store.config.activeBumpers.isEmpty {
                 VStack(alignment: .leading, spacing: T.s1) {
-                    SectionTitle(title: "Stream videos", hint: store.config.freeshow.streamOnly ? "stream only · press again to stop" : "press again to stop",
+                    SectionTitle(title: "Stream videos", hint: !store.config.bumperScreen.on && store.config.freeshow.streamOnly ? "stream only · press again to stop" : "press again to stop",
                                  color: T.accent)
                     LazyVGrid(columns: Self.columns, alignment: .leading, spacing: T.s2) {
-                        ForEach(store.config.freeshow.bumpers) { b in
+                        ForEach(store.config.activeBumpers) { b in
                             let mine = bumpers.current?.id == b.id
                             PanelButton(title: b.name.uppercased(), subtitle: bumperSubtitle(mine),
                                         lit: mine ? (bumpers.phase == .playing ? T.program : T.warning) : nil,
@@ -754,7 +754,7 @@ struct TakePanel: View {
                             .disabled(bumpers.phase == .ending && !mine)
                             .opacity(bumpers.phase == .ending && !mine ? 0.45 : 1)
                             .help(mine ? "End \(b.name) now and fade back" + (b.loop ? " (it loops until you do)" : "")
-                                  : bumpers.phase == .idle ? "Play \(b.name) in FreeShow, fade to it, and fade back when it ends"
+                                  : bumpers.phase == .idle ? "Play \(b.name)\(store.config.bumperScreen.on ? "" : " in FreeShow"), fade to it, and fade back when it ends"
                                   : "Switch to \(b.name) on the stream, with no fade")
                         }
                     }

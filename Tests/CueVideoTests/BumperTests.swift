@@ -241,6 +241,7 @@ final class BumperTests: XCTestCase {
         wait(5) { started != nil }
         XCTAssertEqual(started, .some(nil))
         XCTAssertGreaterThan(Date().timeIntervalSince(asked), 1.4, "on air only once the bumper itself is playing")
+        wait(1) { self.booth.atem.state.program[0] == 3 }   // the switcher's answer comes a moment after
         XCTAssertEqual(booth.atem.state.program[0], 3)
         wait(6) { p.phase == .idle }
     }
@@ -568,6 +569,7 @@ final class BumperSoundTests: XCTestCase {
         p.play(splash) { second = .some($0) }
         wait(6) { second != nil && self.level(self.mic) != nil }
         XCTAssertEqual(second, .some(nil))
+        wait(1) { abs(self.level(self.mic)! + 2) < 0.01 }
         XCTAssertEqual(level(mic)!, -2, accuracy: 0.01)
         p.stop()
         wait(4) { p.phase == .idle }
