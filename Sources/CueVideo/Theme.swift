@@ -45,7 +45,9 @@ extension Font {
 
 extension View {
     /// ALL CAPS panel label, tracked out.
-    func panelLabel(_ color: Color = T.inkSubtle) -> some View { signalPanelLabel(color) }
+    func panelLabel(_ color: Color = T.inkSubtle) -> some View {
+        font(.sans(11, .bold)).letterSpacing(1.4).textCase(.uppercase).foregroundStyle(color).lineLimit(1).fixedSize()
+    }
 }
 
 // The pieces below follow CueScreens (its UI/Style.swift), so the Cue apps read as one family

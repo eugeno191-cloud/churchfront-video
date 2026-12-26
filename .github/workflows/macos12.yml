@@ -1,0 +1,42 @@
+name: macOS 12 test build
+on:
+  push:
+    branches: [claude/project-thread-qadvpi]
+concurrency:
+  group: macos12
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test build for macOS 12
+        run: |
+          MACOS12=1 ./build.sh share > share.log 2>&1 || { grep error: share.log | sort -u; tail -20 share.log; exit 1; }
+          tail -4 share.log
+          for b in CueVideo cuevideo-mcp; do lipo -archs "Cue Live.app/Contents/MacOS/$b"; vtool -show-build "Cue Live.app/Contents/MacOS/$b" | grep minos; done
+          plutil -extract LSMinimumSystemVersion raw "Cue Live.app/Contents/Info.plist"
+          codesign --verify --deep --strict "Cue Live.app" && echo SIGNED
+          git status --short
+      - name: Pretend booth run, with pictures
+        run: |
+          python3 Tools/fake_atem.py 9910 --cams > atem.log 2>&1 &
+          sleep 2; mkdir -p shots
+          CUEVIDEO_HOST=127.0.0.1 CUEVIDEO_FAKECAMS=127.0.0.1 CUEVIDEO_SELFTEST=1 CUEVIDEO_SNAPSHOT=$PWD/shots "./Cue Live.app/Contents/MacOS/CueVideo" > self.log 2>&1 & 
+          P=$!; for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 2; done; kill $P 2>/dev/null; tail -15 self.log; ls shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos12
+          path: |
+            dist
+            shots
+            self.log
+      - name: Normal build still works, with tests
+        if: always()
+        run: |
+          swift build --build-tests > t.log 2>&1 || { grep error: t.log | sort -u; tail -5 t.log; exit 1; }
+          swift test --skip-build 2>&1 | grep -E "error|failed|Executed" | tail -20

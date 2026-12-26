@@ -130,7 +130,7 @@ struct ShotDeck: View {
                 note("Put a camera on Next to see its shots. Tap a camera above.")
             }
         }
-        .onChange(of: atem.state.preview[booth.me]) { _, _ in viewingLive = nil }
+        .onChanged(of: atem.state.preview[booth.me]) { _, _ in viewingLive = nil }
         .alert("Rename shot", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Pulpit", text: $newName)
             Button("Save") { rename() }
@@ -495,7 +495,7 @@ struct DeckTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: T.rMD))
         .overlay(alignment: .topLeading) {
-            Text(letter).font(.sans(10, .bold)).monospaced()
+            Text(letter).font(.sans(10, .bold).monospaced())
                 .foregroundStyle(picture != nil ? .white : (used ? T.onAction : T.inkMuted))
                 .frame(width: 18, height: 16)
                 .background(RoundedRectangle(cornerRadius: 3).fill(picture != nil ? Color.black.opacity(0.6) : .clear))

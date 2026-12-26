@@ -59,7 +59,7 @@ struct VolunteerView: View {
         // The camera controls always drive whatever camera is on Next, so the Live
         // camera can't be moved by accident.
         .onAppear { ptz.follow(atemInput: atem.state.preview[booth.me]) }
-        .onChange(of: atem.state.preview[booth.me]) { _, v in ptz.follow(atemInput: v) }
+        .onChanged(of: atem.state.preview[booth.me]) { _, v in ptz.follow(atemInput: v) }
     }
 }
 
@@ -201,12 +201,12 @@ struct BusMonitor: View {
         }
         .aspectRatio(16 / 9, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: incoming) { old, new in
+        .onChanged(of: incoming) { old, new in
             guard new == nil, let old, old.amount > 0.5, let to = old.input, to != input else { return }
             tail = to
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if tail == to { tail = nil } }
         }
-        .onChange(of: input) { _, _ in tail = nil }
+        .onChanged(of: input) { _, _ in tail = nil }
     }
 }
 
@@ -342,7 +342,7 @@ struct FramePanel: View {
             }
         }
         .onAppear { if let t = target { ptz.selected = t.id } }
-        .onChange(of: target?.id) { _, id in if let id { ptz.selected = id } }
+        .onChanged(of: target?.id) { _, id in if let id { ptz.selected = id } }
     }
 }
 
@@ -367,7 +367,7 @@ struct CameraSpeedDial: View {
         }
         .help("Camera speed for the joystick, zoom and arrow keys. Slow it down for fine framing on a tight shot.")
         .onAppear { value = store.config.ptzSpeed }
-        .onChange(of: store.config.ptzSpeed) { _, v in value = v }
+        .onChanged(of: store.config.ptzSpeed) { _, v in value = v }
     }
 }
 
@@ -478,7 +478,7 @@ struct ExposureShots: View {
             }
         }
         .frame(width: 140)
-        .onChange(of: camera.id) { _, _ in lastUsed = nil }
+        .onChanged(of: camera.id) { _, _ in lastUsed = nil }
         .alert("Rename exposure shot", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Bright stage", text: $newName)
             Button("Save") {
@@ -613,7 +613,7 @@ struct ExposureControls: View {
         return HStack(spacing: 4) {
             Text("White").font(.sans(11, .semibold)).foregroundStyle(T.inkSubtle).frame(width: 46, alignment: .leading)
             stepButton("snowflake", "Cooler (bluer)") { step(false) }
-            Menu {
+            PlainMenu {
                 Button("Auto") { ptz.setExposure(PTZExposure(wb: "auto"), camera: camera.id) }
                 Button("Daylight") { ptz.setExposure(PTZExposure(wb: "daylight"), camera: camera.id) }
                 Button("Tungsten") { ptz.setExposure(PTZExposure(wb: "tungsten"), camera: camera.id) }
@@ -635,7 +635,6 @@ struct ExposureControls: View {
                     .frame(maxWidth: .infinity).frame(height: 28)
                     .background(RoundedRectangle(cornerRadius: T.rSM).fill(T.surfaceSunken))
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .help("White balance. Pick auto, daylight, tungsten, a color temperature, or match another camera.")
             stepButton("flame", "Warmer (more orange)") { step(true) }
         }

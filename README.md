@@ -33,7 +33,10 @@ the audio mixer, bumper videos (in FreeShow or on a second screen), the Preachin
 Build: `./build.sh` (or `./build.sh debug`) makes `Cue Live.app`. Inside it, the
 executable is still `CueVideo`, and the Swift package, targets and the setup folder keep their
 CueVideo names, so a setup made in Churchfront Video carries over. `./build.sh share` makes a zip
-for other people, for Intel and Apple silicon Macs.
+for other people, for Intel and Apple silicon Macs. `MACOS12=1 ./build.sh share` makes one that also
+opens on macOS 12 and 13, for Macs that can't go newer, such as the 2014 Mac mini. There, tracking
+goes by position alone and Follow by name isn't offered, and NDI pictures need an older NDI Tools
+(the current one needs macOS 13).
 
 ## Setup file
 

@@ -263,6 +263,7 @@ final class StageScan: ObservableObject {
         let ptz = booth.ptz
         var said: [String] = []
         var cast: [String: [Appearance]] = [:]
+        var labelled = Set<String>()
         var saved = 0
         for cam in Set(people.map(\.camera)) {
             guard let ci = ptz.cameras.firstIndex(where: { $0.id == cam }) else { continue }
@@ -271,6 +272,7 @@ final class StageScan: ObservableObject {
             for p in people where p.camera == cam {
                 let name = p.label.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { continue }
+                labelled.insert(name)
                 if let look = p.look { cast[name, default: []].append(look) }
                 guard names.insert(name.lowercased()).inserted else {
                     said.append("\(p.cameraName) saw two people labelled \(name); only the first got a shot.")
@@ -288,7 +290,8 @@ final class StageScan: ObservableObject {
             if ptz.cameras[ci].shots != shots { ptz.cameras[ci].shots = shots }
         }
         StageCast.shared.set(cast)
-        said.insert("Saved \(saved) shot\(saved == 1 ? "" : "s") for \(cast.count) \(cast.count == 1 ? "person" : "people").", at: 0)
+        said.insert("Saved \(saved) shot\(saved == 1 ? "" : "s") for \(labelled.count) \(labelled.count == 1 ? "person" : "people").", at: 0)
+        if !Appearance.works { said.append("Following people by name needs macOS 14 or newer.") }
         return said
     }
 

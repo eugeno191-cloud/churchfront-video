@@ -21,7 +21,7 @@ struct StreamDeckPage: View {
         Group { status; layout }
             .frame(maxWidth: 820, alignment: .leading)
             .onAppear { if let m = decks.connected.first { size = m.keys } }
-            .onChange(of: decks.connected) { _, c in if let m = c.first { size = m.keys; page = 0 } }
+            .onChanged(of: decks.connected) { _, c in if let m = c.first { size = m.keys; page = 0 } }
     }
 
     private var status: some View {
@@ -80,7 +80,7 @@ struct StreamDeckPage: View {
 
     private func key(_ i: Int, _ all: [String], _ side: CGFloat) -> some View {
         let id = all[i]
-        return Menu {
+        return PlainMenu {
             ForEach(keys.choices(), id: \.group) { g in
                 Menu(g.group) { ForEach(g.items, id: \.id) { x in Button(x.name) { set(i, x.id, all) } } }
             }
@@ -93,7 +93,6 @@ struct StreamDeckPage: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.14)))
             }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .frame(width: side, height: side)
         .accessibilityLabel(id.isEmpty ? "Blank key \(i + 1)" : "Key \(i + 1): \(keys.face(id)?.title ?? id)")
     }

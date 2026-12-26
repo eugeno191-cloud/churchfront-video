@@ -159,7 +159,7 @@ struct MenuField<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        Menu { content } label: {
+        PlainMenu { content } label: {
             HStack(spacing: 6) {
                 if let icon { Image(systemName: icon).font(.system(size: 11)).foregroundStyle(T.inkSubtle) }
                 Text(text).font(.sans(strong ? 13 : 12, .semibold)).foregroundStyle(T.ink).lineLimit(1)
@@ -173,9 +173,6 @@ struct MenuField<Content: View>: View {
             .overlay(RoundedRectangle(cornerRadius: T.rMD).stroke(T.line))
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
     }
 }
 

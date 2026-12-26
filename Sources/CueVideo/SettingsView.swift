@@ -96,7 +96,7 @@ struct SetupTab: View {
             }
         }
         .onAppear { host = store.config.atemHost }
-        .onChange(of: store.config.atemHost) { _, h in host = h }
+        .onChanged(of: store.config.atemHost) { _, h in host = h }
     }
 
     private func labeled<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {

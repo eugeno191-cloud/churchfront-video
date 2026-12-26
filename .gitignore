@@ -7,3 +7,4 @@ Cue Live.app/
 .DS_Store
 __pycache__/
 dist/
+Packages/

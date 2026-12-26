@@ -263,9 +263,9 @@ struct CueVideoApp: App {
                 .booth()
                 .frame(minWidth: 1100, minHeight: 720)
         }
-        .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
+        .opensAt(width: 1440, height: 900)
     }
 }
 
