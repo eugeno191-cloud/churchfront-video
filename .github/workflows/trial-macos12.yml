@@ -9,7 +9,11 @@ permissions:
   contents: read
 jobs:
   trial:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +24,30 @@ jobs:
           swift package edit churchfront-kit
           echo "== kit"; cat Packages/churchfront-kit/Package.swift; wc -l Packages/churchfront-kit/Sources/*/*.swift
           sed -i '' -E 's/\.macOS\(\.v1[0-9]\)/.macOS(.v12)/' Package.swift Packages/churchfront-kit/Package.swift
-          swift build --triple x86_64-apple-macosx12.0 > build.log 2>&1 && echo "BUILD OK" || echo "BUILD FAILED"
-          echo "== errors"
-          grep -E "error:" build.log | sed "s#$PWD/##" | sort -u
-          echo "== tail"; tail -5 build.log
+          try() {
+            swift build --triple x86_64-apple-macosx12.0 > build.log 2>&1 && echo "BUILD OK" || echo "BUILD FAILED"
+            grep -E "error:" build.log | sed "s#$PWD/##" | sort -u
+            echo "== tail"; tail -5 build.log
+          }
+          echo "== as is"; try
+          cat > Sources/CueVideo/Compat.swift <<'SWIFT'
+          import SwiftUI
+          import Combine
+
+          extension View {
+              /// macOS 14's two-value onChange, for macOS 12.
+              func onChange<V: Equatable>(of value: V, _ action: @escaping (V, V) -> Void) -> some View {
+                  modifier(ChangeWatcher(value: value, action: action))
+              }
+          }
+
+          private struct ChangeWatcher<V: Equatable>: ViewModifier {
+              let value: V
+              let action: (V, V) -> Void
+              func body(content: Content) -> some View {
+                  content.onChange(of: value) { [value] new in action(value, new) }
+              }
+          }
+          SWIFT
+          sed -i '' 's/req.revision = VNGenerateImageFeaturePrintRequestRevision2/if #available(macOS 14, *) { req.revision = VNGenerateImageFeaturePrintRequestRevision2 }/' Sources/CueVideo/Identity.swift
+          echo "== with two fixes"; try
