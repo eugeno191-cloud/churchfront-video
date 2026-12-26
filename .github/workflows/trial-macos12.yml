@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-15, macos-26]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -29,7 +29,8 @@ jobs:
             grep -E "error:" build.log | sed "s#$PWD/##" | sort -u
             echo "== tail"; tail -5 build.log
           }
-          echo "== as is"; try
+          sed -i '' 's/\.tracking(1\.4)//' Packages/churchfront-kit/Sources/CueDesign/SignalFont.swift
+          echo "== app as is (kit label spacing removed)"; try
           cat > Sources/CueVideo/Compat.swift <<'SWIFT'
           import SwiftUI
           import Combine
