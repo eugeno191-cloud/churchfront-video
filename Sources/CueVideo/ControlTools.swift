@@ -75,7 +75,7 @@ enum ControlTools {
         tool("run_route_button", "Press one of the volunteer routing buttons, by label.", ["button": str("The button's label.")], required: ["button"]),
         tool("find_devices", "Find the switcher and cameras on this Mac's network, for first-time setup: ATEM switchers (they answer on UDP 9910), Canon PTZ cameras (their HTTP control page), and everything announcing itself over Bonjour (NDI sources, which include most PTZOptics and BirdDog cameras, Blackmagic devices, device web pages), each with its IP address. Takes about 4 seconds and changes nothing. Then confirm with the person which is which and save it with update_config (atemHost, cameras with name, host, proto and atemInput)."),
         tool("list_ndi_sources", "The NDI sources on the network now, by their exact names, for the ndi field of a volunteer source (a picture for its tile and the Next and Live monitors, such as Churchfront Screens' graphics) or of a key button (a picture with alpha laid over Next and Live when that key is on them, such as Churchfront Screens' lower thirds). Set them with update_config."),
-        tool("start_tracking", "Auto tracking: make a camera follow a person, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their switcher input). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
+        tool("start_tracking", "Auto tracking: make a camera follow a person. A camera whose trackingBy is camera (update_config, cameras) uses its own built-in tracking: it picks and frames the person itself, so shot, x, y and person don't apply, and it can't report whether it has someone. Otherwise Cue Live does it, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their switcher input). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
              ["camera": camera, "shot": choice("Follow shot size.", ["shoulders", "waist", "full"]), "x": num("0 (left) to 1 (right) across the picture."), "y": num("0 (top) to 1 (bottom) down the picture."), "person": str("A name given in the last stage scan (get_status lists them)."), "allow_live": allowLive]),
         tool("scan_stage", "Stage scan, for before a service with everyone in place: each Canon camera that isn't on Live, tracking or out of Cue Live's control goes to a wide shot (its shot named Stage or Wide, else where it points now zoomed all the way out), Cue Live finds the people in it and works out the shot that frames each one from that camera, and the camera goes back. Returns every person each camera saw, with a number, a small picture, the proposed shot, and a letter: the same letter is a guess (by their look) at the same person on another camera. Nothing is saved until label_stage_scan. This moves cameras, so confirm with the person first.",
              ["cameras": ["type": "array", "items": ["type": ["string", "integer"]], "description": "Cameras to scan. Leave out for all."],
@@ -291,6 +291,13 @@ enum ControlTools {
             let pt: CGPoint? = (a["x"] == nil && a["y"] == nil) ? nil : CGPoint(x: dbl(a["x"] ?? 0.5), y: dbl(a["y"] ?? 0.5))
             let size = (a["shot"] as? String).flatMap(ShotSize.init(rawValue:))
             let person = (a["person"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            if c.tracksItself {
+                if size != nil { throw fail("\(c.name) uses its own tracking, which frames people itself. Leave out shot, or set its trackingBy to app.") }
+                AutoTracker.shared.start(c, at: pt, person: person) { why in
+                    done(why == nil ? ok("\(c.name)'s own tracking is on. The camera picks who to follow and can't report whether it has someone.") : ["error": "\(c.name): \(why!)"])
+                }
+                return
+            }
             AutoTracker.shared.start(c, at: pt, size: size, person: person) { why in
                 let t = AutoTracker.shared.sessions[c.id]
                 let z = t?.size.name.lowercased() ?? ""
@@ -369,9 +376,10 @@ enum ControlTools {
             let c = try cam(a, changing: true)
             guard let z = (a["shot"] as? String).flatMap(ShotSize.init(rawValue:)) else { throw fail("shot is shoulders, waist or full.") }
             guard AutoTracker.shared.isTracking(c.id) else { throw fail("\(c.name) isn't tracking. Use start_tracking.") }
+            guard !AutoTracker.shared.tracksItself(c.id) else { throw fail("\(c.name) is using its own tracking, which frames people itself.") }
             AutoTracker.shared.setSize(c.id, z); done(ok("\(c.name) framing \(z.name.lowercased())"))
         case "stop_tracking":
-            if a["all"] as? Bool == true { AutoTracker.shared.stopAll(); done(ok("Stopped tracking on every camera")); return }
+            if a["all"] as? Bool == true { AutoTracker.shared.stopAll(sure: true); done(ok("Stopped tracking on every camera")); return }
             let c = try cam(a, changing: false)
             AutoTracker.shared.stop(c.id); done(ok("\(c.name) stopped tracking"))
         case "camera_home":
@@ -758,7 +766,8 @@ enum ControlTools {
                 "shots": shots, "camera_presets": presets,
                 "tracking": AutoTracker.shared.sessions[c.id].map { t -> Any in
                     ["state": t.phase.rawValue, "framing": t.size.rawValue, "picture_is": t.seen?.rawValue ?? "unknown", "person": t.person ?? ""]
-                } ?? false,
+                } ?? (AutoTracker.shared.tracksItself(c.id) ? ["state": "camera's own tracking is on"] : false),
+                "tracking_by": c.tracksItself ? "camera" : "app",
             ]
             if let x {
                 d["exposure"] = expo(x.value, level: x.gainIsLevel).merging([

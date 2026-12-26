@@ -142,6 +142,8 @@ struct BusMonitor: View {
     /// Clicking a person on Next follows them. On Live, a click only switches who an
     /// already-tracking camera follows, so a stray click can't start moving the live shot.
     func pick(_ camera: PTZCamera) -> ((CGPoint) -> Void)? {
+        // A camera that tracks by itself also picks who to follow.
+        guard !camera.tracksItself else { return nil }
         guard title == "Next" || tracker.isTracking(camera.id) else { return nil }
         return { p in tracker.start(camera, at: p) }
     }
@@ -189,6 +191,9 @@ struct BusMonitor: View {
                     if title == "Live" { TrackSpeedStepper(onVideo: true) }
                 }
                 .padding(T.s3)
+            } else if let camera, tracker.tracksItself(camera.id) {
+                TrackingBadge(phase: .following, words: "Camera tracking") { tracker.stop(camera.id) }
+                    .padding(T.s3)
             }
         }
         .overlay(alignment: .bottomLeading) {
@@ -804,24 +809,26 @@ struct TrackButton: View {
 
     var body: some View {
         let s = tracker.sessions[camera.id]
+        let on = tracker.isTracking(camera.id)
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                if s != nil { tracker.stop(camera.id) } else { tracker.start(camera) }
+                if on { tracker.stop(camera.id) } else { tracker.start(camera) }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "figure.walk").font(.system(size: 12, weight: .bold))
-                    LabelText(s == nil ? "Track" : "Tracking", size: 11)
+                    LabelText(on ? "Tracking" : "Track", size: 11)
                 }
-                .foregroundStyle(s == nil ? T.ink : T.onAction)
+                .foregroundStyle(on ? T.onAction : T.ink)
                 .frame(maxWidth: .infinity).frame(height: 30)
                 .contentShape(Rectangle())
-                .background(RoundedRectangle(cornerRadius: T.rSM).fill(s == nil ? Color.clear : T.accent))
-                .overlay(RoundedRectangle(cornerRadius: T.rSM).stroke(s == nil ? T.lineStrong : T.accent))
+                .background(RoundedRectangle(cornerRadius: T.rSM).fill(on ? T.accent : Color.clear))
+                .overlay(RoundedRectangle(cornerRadius: T.rSM).stroke(on ? T.accent : T.lineStrong))
             }
             .buttonStyle(PressStyle())
-            .disabled(CameraPicture.of(camera, store) == nil)
-            .help(s == nil ? "Follow the person in the middle of the shot. Or click someone on the Next picture. Moving the joystick stops tracking."
-                           : "Stop following. Moving the joystick or recalling a shot also stops it.")
+            .disabled(!on && !tracker.canTrack(camera))
+            .help(on ? "Stop following. Moving the joystick or recalling a shot also stops it."
+                  : camera.tracksItself ? "Turn on the camera's own tracking. The camera picks who to follow. Moving the joystick stops it."
+                  : "Follow the person in the middle of the shot. Or click someone on the Next picture. Moving the joystick stops tracking.")
             if let s {
                 // The follow shot: tap to reframe. The highlighted one is what it's framing to.
                 HStack(spacing: 2) {
@@ -842,6 +849,12 @@ struct TrackButton: View {
                 Text([TrackingBadge.words(s.phase), s.person, s.phase == .following ? s.size.name : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(.sans(11, .semibold))
                     .foregroundStyle(s.phase == .following ? T.accent : T.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if on || camera.tracksItself {
+                let problem = tracker.problems[camera.id]
+                Text(problem ?? (on ? "The camera is tracking" : "Uses the camera's own tracking"))
+                    .font(.sans(11, problem != nil || on ? .semibold : .regular))
+                    .foregroundStyle(problem != nil ? T.warning : on ? T.accent : T.inkSubtle)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Or click a person on Next").font(.sans(11)).foregroundStyle(T.inkSubtle)
@@ -951,6 +964,8 @@ struct HeadroomStepper: View {
 /// Shown on a monitor whose camera is tracking, with a button to stop it.
 struct TrackingBadge: View {
     let phase: AutoTracker.Phase
+    /// Says this instead of what the phase means.
+    var words: String? = nil
     let stop: () -> Void
 
     static func words(_ p: AutoTracker.Phase?) -> String? {
@@ -967,7 +982,7 @@ struct TrackingBadge: View {
         Button(action: stop) {
             HStack(spacing: 6) {
                 Image(systemName: "figure.walk").font(.system(size: 11, weight: .bold))
-                Text(Self.words(phase)?.uppercased() ?? "").font(.sans(11, .bold)).tracking(0.8)
+                Text((words ?? Self.words(phase) ?? "").uppercased()).font(.sans(11, .bold)).tracking(0.8)
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
             }
             .foregroundStyle(phase == .following ? T.onAction : .black)

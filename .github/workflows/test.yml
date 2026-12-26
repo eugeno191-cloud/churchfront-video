@@ -1,0 +1,21 @@
+name: Build and test
+on:
+  push:
+    branches: [claude/project-thread-djkbp0]
+concurrency:
+  group: test
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --build-tests
+      - run: swift test --skip-build

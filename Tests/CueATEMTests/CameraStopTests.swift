@@ -88,7 +88,11 @@ final class FakeVISCACamera {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "fake.visca")
     private let lock = NSLock()
-    private var _moves: [Move] = [], _zooms: [Bool] = []
+    private var _moves: [Move] = [], _zooms: [Bool] = [], _all: [[UInt8]] = []
+    /// What it answers a tracking command with (after the address byte); nil says nothing.
+    var trackingAnswer: [UInt8]? = [0x41, 0xFF]
+    /// Every command received, in order, without inquiries.
+    var commands: [[UInt8]] { lock.lock(); defer { lock.unlock() }; return _all }
     private(set) var port: UInt16 = 0
 
     var moves: [Move] { lock.lock(); defer { lock.unlock() }; return _moves }
@@ -117,11 +121,15 @@ final class FakeVISCACamera {
             if let data, data.count > 8 {
                 let v = [UInt8](data.dropFirst(8))  // after the VISCA over IP header
                 self.lock.lock()
+                if v.count > 2, v[1] != 0x09 { self._all.append(v) }
                 // Pan/tilt drive: 81 01 06 01 speed speed pan tilt FF; 03 03 is stop.
                 if v.count == 9, v[2] == 0x06, v[3] == 0x01 { self._moves.append(Move(isStop: v[6] == 0x03 && v[7] == 0x03)) }
                 // Zoom: 81 01 04 07 xx FF; 00 is stop.
                 if v.count == 6, v[2] == 0x04, v[3] == 0x07 { self._zooms.append(v[4] == 0x00) }
                 self.lock.unlock()
+                if v.count > 3, v[1] == 0x0A, v[3] == 0x32, let a = self.trackingAnswer {
+                    c.send(content: Data([0x01, 0x11, 0, UInt8(a.count + 1), 0, 0, 0, 1, 0x90] + a), completion: .contentProcessed { _ in })
+                }
             }
             if err == nil { self.receive(c) }
         }

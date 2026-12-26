@@ -63,7 +63,7 @@ enum SetupPage: String, CaseIterable, Identifiable {
         case .sources: return "Keys 1 to 9 and 0 pick the tiles in this order. Leave the name blank to use the camera's name or the switcher's. Until any are added, the row shows every camera. For graphics or lyrics, choose the NDI source showing the same picture (in Churchfront Screens, add an NDI output to that screen) so the tile and the Next and Live monitors show it."
         case .keys: return "Upstream keys cut on and off; DSKs fade at their own rate. Choose an NDI preview with alpha (in Churchfront Screens, send the lower thirds screen to NDI with alpha) to see the key laid over the Next and Live pictures."
         case .cameras: return "Canon (HTTP) works with no camera settings, reports where the camera points, and shows the presets saved on the camera. Most other cameras speak VISCA over IP (UDP 52381); PTZOptics also takes VISCA over TCP (5678). Set the switcher input each camera is plugged into, so putting it on Next lets the operator move it."
-        case .tracking: return "Track (under the joystick) makes a Canon camera follow a person, using its preview picture. It frames them as a shoulders-up, waist-up or full-length follow shot: eyes near the upper third, headroom to suit the shot, lead room on the side they face or walk toward, and gentle eased moves. Zooming by hand keeps tracking and holds the new size. Moving the joystick, a shot or a preset hands the camera back."
+        case .tracking: return "Track (under the joystick) makes a Canon camera follow a person, using its preview picture. It frames them as a shoulders-up, waist-up or full-length follow shot: eyes near the upper third, headroom to suit the shot, lead room on the side they face or walk toward, and gentle eased moves. Zooming by hand keeps tracking and holds the new size. Moving the joystick, a shot or a preset hands the camera back. A camera with tracking built in can do the following itself: choose Camera tracks beside it under Cameras. These settings then don't apply to it."
         case .assistant: return "Connecting adds Cue Live to the Claude desktop app on this Mac. Claude can then find your switcher and cameras on the network, set them up with you, and run the switcher when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
         case .file: return "The file is plain JSON. You, the system owner or Claude can edit it directly; Cue Live picks up changes within a second. A copy of the last setup that loaded cleanly is kept beside it."
         }
@@ -819,6 +819,16 @@ struct CameraRow: View {
                     Button("Count from 1") { camera.firstPreset = 1 }
                 }
                 .help("Some VISCA cameras number their presets from 1 instead of 0")
+                MenuField(text: camera.trackingBy.label, width: 140) {
+                    ForEach(TrackingBy.allCases, id: \.self) { t in
+                        Button(t.label) {
+                            guard t != camera.trackingBy else { return }
+                            AutoTracker.shared.stop(camera.id)
+                            camera.trackingBy = t
+                        }
+                    }
+                }
+                .help("What Track does. Camera tracks turns on the camera's own tracking, on FoMaKo K20NS, K30NS and models that share their command; the camera then picks who to follow.")
             } else {
                 Text("Read from the camera").font(.sans(11)).foregroundStyle(T.inkSubtle).frame(width: 130, alignment: .leading)
             }
