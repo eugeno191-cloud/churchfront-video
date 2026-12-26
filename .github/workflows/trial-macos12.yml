@@ -1,0 +1,26 @@
+name: Trial compile for macOS 12
+on:
+  push:
+    branches: [claude/project-thread-qadvpi]
+concurrency:
+  group: trial-macos12
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile with the minimum lowered to macOS 12
+        run: |
+          xcodebuild -version; swift --version
+          swift package resolve
+          swift package edit churchfront-kit
+          echo "== kit"; cat Packages/churchfront-kit/Package.swift; wc -l Packages/churchfront-kit/Sources/*/*.swift
+          sed -i '' -E 's/\.macOS\(\.v1[0-9]\)/.macOS(.v12)/' Package.swift Packages/churchfront-kit/Package.swift
+          swift build --triple x86_64-apple-macosx12.0 > build.log 2>&1 && echo "BUILD OK" || echo "BUILD FAILED"
+          echo "== errors"
+          grep -E "error:" build.log | sed "s#$PWD/##" | sort -u
+          echo "== tail"; tail -5 build.log
