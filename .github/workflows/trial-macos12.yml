@@ -30,7 +30,6 @@ jobs:
             echo "== tail"; tail -5 build.log
           }
           sed -i '' 's/\.tracking(1\.4)//' Packages/churchfront-kit/Sources/CueDesign/SignalFont.swift
-          echo "== app as is (kit label spacing removed)"; try
           cat > Sources/CueVideo/Compat.swift <<'SWIFT'
           import SwiftUI
           import Combine
@@ -51,4 +50,14 @@ jobs:
           }
           SWIFT
           sed -i '' 's/req.revision = VNGenerateImageFeaturePrintRequestRevision2/if #available(macOS 14, *) { req.revision = VNGenerateImageFeaturePrintRequestRevision2 }/' Sources/CueVideo/Identity.swift
-          echo "== with two fixes"; try
+          cd Sources/CueVideo
+          sed -i '' '/\.defaultSize(width: 1440/d' App.swift
+          sed -i '' 's/\.onTapGesture(coordinateSpace: \.local) { p in/.gesture(DragGesture(minimumDistance: 0).onEnded { v in let p = v.startLocation/' CameraPicture.swift
+          perl -0pi -e 's/(height: \(p\.y - box\.minY\) \/ box\.height\)\)|y: \(p\.y - box\.minY\) \/ box\.height\)\))\n(\s*)\}/$1\n$2})/' CameraPicture.swift
+          sed -i '' 's/\.buttonStyle(\.plain)\.underline()/.buttonStyle(.plain)/' ContentView.swift
+          sed -i '' 's/\.monospaced()$//' ShotDeck.swift
+          sed -i '' 's/\.menuStyle(\.button)/.menuStyle(.borderlessButton)/' EngineerKit.swift StreamDeckSetupView.swift VolunteerView.swift
+          cd ../..
+          git diff --stat
+          echo "== app as is, all fixes"; try
+          vtool -show-build .build/x86_64-apple-macosx/debug/CueVideo || true
