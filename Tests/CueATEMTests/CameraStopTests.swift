@@ -127,7 +127,7 @@ final class FakeVISCACamera {
                 // Zoom: 81 01 04 07 xx FF; 00 is stop.
                 if v.count == 6, v[2] == 0x04, v[3] == 0x07 { self._zooms.append(v[4] == 0x00) }
                 self.lock.unlock()
-                if v.count > 3, v[1] == 0x0A, v[3] == 0x32, let a = self.trackingAnswer {
+                if v.count > 3, v[1] == 0x0A, let a = self.trackingAnswer {
                     c.send(content: Data([0x01, 0x11, 0, UInt8(a.count + 1), 0, 0, 0, 1, 0x90] + a), completion: .contentProcessed { _ in })
                 }
             }

@@ -99,7 +99,7 @@ struct TrackedPerson {
 /// body landmarks in each frame with Apple's Vision framework, keeps hold of the one it was
 /// told to follow, works out whether the shot is shoulders up, waist up or full length, and
 /// pans, tilts and (gently) zooms to frame them the way a broadcast operator would (see
-/// ShotSize). A camera set to track by itself (PTZCamera.trackingBy) is only told to start and
+/// ShotSize). A camera set to track by itself (PTZCamera.ownTracking) is only told to start and
 /// stop: it picks the person and frames them, and has no session here. Any manual move of that camera (joystick, shot, preset, home) ends tracking at
 /// once. Zooming by hand keeps tracking going and makes that zoom the size to hold.
 final class AutoTracker: ObservableObject {
@@ -213,7 +213,7 @@ final class AutoTracker: ObservableObject {
     /// Whether Track can start on this camera: one that tracks by itself has to be answering,
     /// any other needs a picture to watch.
     func canTrack(_ c: PTZCamera) -> Bool {
-        c.tracksItself ? ptz.online.contains(c.id) : CameraPicture.of(c) != nil
+        c.tracksItself ? ptz.online.contains(c.id) && c.ownTracking?.commands != nil : CameraPicture.of(c) != nil
     }
 
     private func startCamera(_ camera: PTZCamera, picking: Bool, done: ((String?) -> Void)?) {
@@ -223,9 +223,10 @@ final class AutoTracker: ObservableObject {
         }
         guard ptz.online.contains(camera.id) else { done?("The camera isn't answering."); return }
         let id = camera.id
+        guard camera.ownTracking?.commands != nil else { done?("Its tracking commands aren't filled in. Add them in Setup, under Cameras."); return }
         ptz.setCameraTracking(true, camera: id) { [weak self] r in
             guard r == .refused else { done?(nil); return }
-            let why = "The camera turned down the command to track. Its model may use a different one."
+            let why = "The camera turned down the command to track. Its model may use a different one: check its make in Setup, under Cameras."
             self?.problems[id] = why
             done?(why)
         }

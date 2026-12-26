@@ -852,7 +852,8 @@ struct TrackButton: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else if on || camera.tracksItself {
                 let problem = tracker.problems[camera.id]
-                Text(problem ?? (on ? "The camera is tracking" : "Uses the camera's own tracking"))
+                Text(problem ?? (on ? "The camera is tracking"
+                    : camera.ownTracking?.commands == nil ? "Add its tracking commands in Setup" : "Uses the camera's own tracking"))
                     .font(.sans(11, problem != nil || on ? .semibold : .regular))
                     .foregroundStyle(problem != nil ? T.warning : on ? T.accent : T.inkSubtle)
                     .fixedSize(horizontal: false, vertical: true)

@@ -145,9 +145,19 @@ The preview runs slightly behind real time, so tracking suits someone walking th
 
 ### The camera's own tracking
 
-A camera with tracking built in can do the following itself. In Setup, under Cameras, change **Cue Live tracks** to **Camera tracks** beside it (`"trackingBy": "camera"` on the camera in the config file). Track then turns the camera's tracking on and off over VISCA, and this Mac doesn't analyze the picture.
+A camera with tracking built in can do the following itself. In Setup, under Cameras, change **Cue Live tracks** to the camera's make. Track then turns the camera's tracking on and off over VISCA, and this Mac doesn't analyze the picture. Any other camera can stay on Cue Live's tracking, which only needs the camera's picture (a Canon's own, or NDI) and control.
 
-- The commands are the ones in FoMaKo's K20NS/K30NS manual (section 5.2). Some other FoMaKo models share them; at least one newer 4K model uses the same bytes to mean the opposite, so check the manual for any other model.
+| Choice in Setup | `make` | Commands from |
+|---|---|---|
+| FoMaKo | `fomako` | K20NS/K30NS manual, section 5.2; the K20UH and others share it |
+| FoMaKo 4K (tracking modes) | `fomakoModes` | The 4K 12X/20X manual that lists Stage and Intelligent Framing modes |
+| PTZOptics | `ptzOptics` | PTZOptics G3 VISCA commands; Zowietek's 4K cameras share it |
+| Sony SRG-A | `sony` | SRG-A40/A12 command list (PTZ Auto Framing) |
+| BirdDog X4, X5 | `birdDog` | BirdDog's VISCA over IP pages |
+| Other camera | `other` | You type the on and off commands from the camera's manual |
+
+In the config file it's `"ownTracking": { "make": "fomako" }` on the camera, or `{ "make": "other", "on": "81 0A 11 54 02 FF", "off": "81 0A 11 54 03 FF" }`. The makes don't share a standard: the two FoMaKo choices use the same bytes to mean opposite things, so match the manual and try it before a service.
+
 - The camera picks who to follow and how to frame them. Clicking a person, Follow by name, Close / Waist / Full, speed and headroom don't apply. Head position, auto zoom, auto tilt and what it does after losing someone are set on the camera's own web page.
 - The camera ignores pan and tilt while it tracks, so the joystick, a shot, a preset or Home turns its tracking off first and the move follows 0.3 seconds later.
 - The camera can't say whether it's tracking, so Cue Live shows what it last asked for. If tracking was turned on with the remote or the web page, **Stop All Tracking** (⌘.) turns it off.
