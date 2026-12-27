@@ -33,7 +33,7 @@ struct ShotTrackingSheet: View {
             } else {
                 Divider()
                 HStack {
-                    Text("Framing")
+                    Text("Framing").fixedSize()
                     Spacer()
                     Picker("Framing", selection: $t.size) {
                         Text("From the shot").tag(String?.none)
@@ -52,7 +52,7 @@ struct ShotTrackingSheet: View {
                     Toggle("Its own speed", isOn: Binding(get: { t.speed != nil }, set: { t.speed = $0 ? store.config.trackSpeed : nil }))
                     Spacer()
                     if let s = t.speed {
-                        Stepper(String(format: "%.2g×", s), value: Binding(get: { s }, set: { t.speed = $0 }), in: 0.5...4, step: 0.25).monospacedDigit()
+                        Stepper("\(s.formatted(.number.precision(.fractionLength(0...2))))×", value: Binding(get: { s }, set: { t.speed = $0 }), in: 0.5...4, step: 0.25).monospacedDigit()
                     }
                 }
                 note("These apply to \(edit.camera.name) while it's on this shot. Anything not set here uses the same settings as every other shot.")
@@ -69,7 +69,7 @@ struct ShotTrackingSheet: View {
         }
         .font(.sans(13))
         .padding(T.s4)
-        .frame(width: 420)
+        .frame(width: 480)
     }
 
     private func note(_ s: String) -> some View {
