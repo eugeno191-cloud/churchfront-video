@@ -4,7 +4,7 @@ import NDIBridge
 import SwiftUI
 
 /// The preview monitor: any NDI source, usually the ATEM's multiview.
-/// The NDI runtime is loaded when first needed, from NDI Tools.
+/// The NDI runtime is loaded when first needed, from NDI's installer or NDI Tools.
 final class NDIMonitor: ObservableObject, @unchecked Sendable {
     static let shared = NDIMonitor()
 
@@ -19,6 +19,14 @@ final class NDIMonitor: ObservableObject, @unchecked Sendable {
     private var poolSize = (0, 0)
     private var generation = 0
     private var lastFrameAt = Date.distantPast
+
+    /// Checks whether NDI is installed, without listing sources. Until it is, each look tries again.
+    func lookForRuntime() {
+        DispatchQueue.global(qos: .utility).async {
+            let found = ndi_load() != nil
+            DispatchQueue.main.async { if self.hasRuntime != found { self.hasRuntime = found } }
+        }
+    }
 
     func scan() {
         DispatchQueue.global(qos: .utility).async {

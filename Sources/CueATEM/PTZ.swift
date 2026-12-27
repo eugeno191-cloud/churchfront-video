@@ -74,6 +74,10 @@ public struct OwnTracking: Codable, Hashable {
     public var off: String?
     public init(make: TrackingMake, on: String? = nil, off: String? = nil) { self.make = make; self.on = on; self.off = off }
 
+    /// Whether this make's web page may have the settings of its tracking (see CameraWeb). The
+    /// camera is asked, and one that doesn't answer is used without them.
+    var hasWebSettings: Bool { make == .fomako || make == .fomakoModes }
+
     /// The bytes to send, or nil until both commands are filled in properly.
     public var commands: (on: [UInt8], off: [UInt8])? {
         if let c = make.commands { return c }
@@ -1146,9 +1150,13 @@ public final class PTZController: ObservableObject {
     /// Cameras this app currently holds control of. A camera can be answering but not in
     /// here when another controller (such as its web page) has it.
     @Published public private(set) var controlled: Set<UUID> = []
-    /// Cameras whose own tracking this app has turned on. This is what was last asked for: the
-    /// camera has no way to say whether it's tracking.
+    /// Cameras following someone with their own tracking. For a camera that can be read (it's in
+    /// `trackingSettings`) this is what the camera says; for any other, what it was last told.
     @Published public private(set) var trackingThemselves: Set<UUID> = []
+    /// The settings of a camera's own tracking, read from it about once a second.
+    @Published public private(set) var trackingSettings: [UUID: CameraTrackingSettings] = [:]
+    /// Why a camera's own tracking, or one of its settings, isn't what was asked for.
+    @Published public private(set) var trackingTrouble: [UUID: String] = [:]
 
     private let queue = DispatchQueue(label: "cuevideo.ptz")
     private var links: [UUID: PTZLink] = [:]
@@ -1157,12 +1165,27 @@ public final class PTZController: ObservableObject {
     private var moving: Set<UUID> = [], zooming: Set<UUID> = []
     private let key = "ptzCameras"
 
+    // Reading a camera's own tracking. Main thread.
+    var web = CameraWeb()
+    /// How long a camera has to do as it's told before what it says is believed over what was asked.
+    var settle = 1.5
+    private struct Look { var host: String; var asking = false; var misses = 0; var next = Date.distantPast }
+    private var looks: [UUID: Look] = [:]
+    private struct Ask { let id = UUID(); let on: Bool; var at = Date(); var web = false }
+    private var asked: [UUID: Ask] = [:]
+    /// Changes on their way to a camera, and when the last one was answered: a reading that
+    /// began before that is out of date.
+    private var changing: [UUID: Int] = [:], changed: [UUID: Date] = [:]
+    private var lookTimer: Timer?
+    deinit { lookTimer?.invalidate() }
+
     public init(load: Bool = true) {
         if load, let d = UserDefaults.standard.data(forKey: key), let c = try? JSONDecoder().decode([PTZCamera].self, from: d) {
             cameras = c
         }
         selected = cameras.first?.id
         restart()
+        lookTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.readTracking() }
     }
 
     private func save() {
@@ -1234,20 +1257,158 @@ public final class PTZController: ObservableObject {
     /// Turns a camera's own tracking on or off. Calls back on main with what the camera said;
     /// a camera that refuses isn't counted as tracking. Main thread only.
     public func setCameraTracking(_ on: Bool, camera id: UUID, done: ((CameraTrackingReply) -> Void)? = nil) {
-        guard let c = cameras.first(where: { $0.id == id })?.ownTracking?.commands else {
-            trackingThemselves.remove(id)
+        guard let own = cameras.first(where: { $0.id == id })?.ownTracking, let c = own.commands else {
+            show(tracking: false, id)
             done?(.refused)
             return
         }
-        if on { trackingThemselves.insert(id) } else { trackingThemselves.remove(id) }
+        trackingTrouble[id] = nil
+        show(tracking: on, id)
+        let ask = Ask(on: on)
+        asked[id] = own.hasWebSettings ? ask : nil
         with(id) { l in
             l.cameraTracking(on, command: on ? c.on : c.off) { r in
                 DispatchQueue.main.async {
-                    if on, r == .refused { self.trackingThemselves.remove(id) }
+                    // Turned down: its web page can do the same, where it has one.
+                    if r == .refused, self.trackingSettings[id] != nil, self.asked[id]?.id == ask.id {
+                        self.setTrackingByWeb(on, id) { done?($0 ? .accepted : .refused) }
+                        return
+                    }
+                    if on, r == .refused { self.show(tracking: false, id); self.asked[id] = nil }
                     done?(r)
                 }
             }
         }
+    }
+
+    // MARK: Settings of a camera's own tracking
+
+    private func show(tracking on: Bool, _ id: UUID) {
+        guard trackingThemselves.contains(id) != on else { return }
+        if on { trackingThemselves.insert(id) } else { trackingThemselves.remove(id) }
+    }
+
+    /// Asks each camera that can say so whether it's tracking, and how it's set.
+    func readTracking() {
+        let cams = cameras.filter { $0.tracksItself && $0.ownTracking?.hasWebSettings == true && !$0.host.isEmpty }
+        for id in looks.keys where !cams.contains(where: { $0.id == id && $0.host == looks[id]?.host }) {
+            looks[id] = nil; asked[id] = nil
+            trackingSettings[id] = nil; trackingTrouble[id] = nil
+        }
+        for c in cams {
+            let look = looks[c.id] ?? Look(host: c.host)
+            guard !look.asking, look.next <= Date() else { looks[c.id] = look; continue }
+            looks[c.id] = look
+            looks[c.id]!.asking = true
+            let sent = Date()
+            web.read(c.host) { [weak self] s in
+                guard let self, self.looks[c.id]?.host == c.host else { return }
+                self.looks[c.id]!.asking = false
+                self.heard(s, from: c.id, sent: sent)
+            }
+        }
+    }
+
+    private func heard(_ s: CameraTrackingSettings?, from id: UUID, sent: Date) {
+        guard let s else {
+            // Gone quiet: after three misses stop showing its settings, and ask less often.
+            looks[id]!.misses += 1
+            guard trackingSettings[id] == nil || looks[id]!.misses >= 3 else { return }
+            if trackingSettings[id] != nil { trackingSettings[id] = nil }
+            looks[id]!.next = Date().addingTimeInterval(10)
+            return
+        }
+        looks[id]!.misses = 0
+        guard changing[id, default: 0] == 0, sent >= changed[id] ?? .distantPast else { return }
+        if trackingSettings[id] != s { trackingSettings[id] = s }
+        guard let a = asked[id] else { show(tracking: s.on, id); return }
+        if s.on == a.on { asked[id] = nil; show(tracking: s.on, id); return }
+        let waited = sent.timeIntervalSince(a.at)
+        guard waited >= settle else { return }
+        // It didn't do as it was told. Ask once more, the way its web page does. Not when the ask
+        // is old (the camera was out of reach): it shouldn't start or stop out of the blue.
+        if !a.web, waited < settle + 5 { setTrackingByWeb(a.on, id); return }
+        asked[id] = nil
+        show(tracking: s.on, id)
+        trackingTrouble[id] = a.on ? "The camera didn't turn its tracking on." : "The camera is still tracking. Turn it off on its remote or web page."
+    }
+
+    private func setTrackingByWeb(_ on: Bool, _ id: UUID, done: ((Bool) -> Void)? = nil) {
+        var ask = Ask(on: on); ask.web = true
+        asked[id] = ask
+        change(id, [["bEnable": on ? 1 : 0]]) { [weak self] why in
+            guard let self else { return }
+            if let why, self.asked[id]?.id == ask.id {
+                self.asked[id] = nil
+                self.trackingTrouble[id] = why
+                self.show(tracking: !on, id)
+            }
+            done?(why == nil)
+        }
+    }
+
+    /// Sends changes one after the other, stopping at the first the camera doesn't take. Calls
+    /// back with why, or nil when they all went through.
+    private func change(_ id: UUID, _ steps: [[String: Any]], _ done: @escaping (String?) -> Void) {
+        guard let step = steps.first else { done(nil); return }
+        guard let host = cameras.first(where: { $0.id == id })?.host else { done("That camera isn't set up any more."); return }
+        changing[id, default: 0] += 1
+        web.change(host, step) { [weak self] a in
+            guard let self else { return }
+            self.changing[id, default: 1] -= 1
+            self.changed[id] = Date()
+            switch a {
+            case .ok: self.change(id, Array(steps.dropFirst()), done)
+            case .login: done("The camera wants its web page's sign-in for that. Change it on its web page.")
+            case .refused: done("The camera turned that down.")
+            case .silent: done("The camera's web page didn't answer.")
+            }
+        }
+    }
+
+    /// Changes one setting of a camera's own tracking. Shown right away, and put back if the
+    /// camera doesn't take it. Main thread only.
+    public func setTracking(_ setting: TrackingSetting, to value: Int, camera id: UUID) {
+        guard let was = trackingSettings[id]?.values[setting], was != value else { return }
+        trackingTrouble[id] = nil
+        trackingSettings[id]!.values[setting] = value
+        change(id, [setting.change(value)]) { [weak self] why in
+            guard let self, let why else { return }
+            if self.trackingSettings[id]?.values[setting] == value { self.trackingSettings[id]!.values[setting] = was }
+            self.trackingTrouble[id] = why
+        }
+    }
+
+    /// Has a camera follow the person at a point in its picture (0 to 1, from the top left),
+    /// turning its tracking on if it's off. Main thread only.
+    public func followPerson(at p: CGPoint, camera id: UUID, done: ((String?) -> Void)? = nil) {
+        guard let s = trackingSettings[id] else { done?("This camera can't be told who to follow."); return }
+        trackingTrouble[id] = nil
+        var steps: [[String: Any]] = []
+        if !s.clickToFollow { steps.append(["stSelect": ["bEnable": 1]]) }
+        if !s.on || !trackingThemselves.contains(id) { steps.append(["bEnable": 1]) }
+        // The page counts on a 1920 by 1080 picture, whatever the camera sends.
+        func place(_ v: CGFloat, _ size: Int) -> Int { min(size, max(0, Int((v * CGFloat(size)).rounded()))) }
+        steps.append(["stSelect": ["x": place(p.x, 1920), "y": place(p.y, 1080)]])
+        var ask = Ask(on: true); ask.web = true
+        asked[id] = ask
+        show(tracking: true, id)
+        change(id, steps) { [weak self] why in
+            guard let self else { return }
+            if let why {
+                self.trackingTrouble[id] = why
+                // The next reading says whether it's tracking after all.
+                if self.asked[id]?.id == ask.id { self.asked[id] = nil }
+            }
+            done?(why)
+        }
+    }
+
+    /// Leaves it to the camera who to follow, after it was following someone it was pointed to.
+    public func letCameraPick(_ id: UUID) {
+        guard trackingSettings[id]?.clickToFollow == true else { return }
+        trackingSettings[id]!.clickToFollow = false
+        change(id, [["stSelect": ["bEnable": 0]]]) { [weak self] why in if let why { self?.trackingTrouble[id] = why } }
     }
 
     /// Zoom for auto tracking, -1 to 1, without counting as a manual zoom.
