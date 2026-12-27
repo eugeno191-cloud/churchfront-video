@@ -969,10 +969,10 @@ struct HeadroomStepper: View {
         }
     }
 
-    func button(_ icon: String, _ dir: Double, off: Bool) -> some View {
+    func button(_ icon: String, _ dir: Int, off: Bool) -> some View {
         Button {
             if let camera, let own { tracker.nudge(camera, headroom: own + dir); return }
-            let v = min(Self.range.upperBound, max(Self.range.lowerBound, size.eyeLine + dir * Self.step))
+            let v = min(Self.range.upperBound, max(Self.range.lowerBound, size.eyeLine + Double(dir) * Self.step))
             set((v * 100).rounded() / 100)
         } label: {
             Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(T.ink)
