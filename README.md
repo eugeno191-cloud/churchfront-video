@@ -159,9 +159,10 @@ A camera with tracking built in can do the following itself. In Setup, under Cam
 
 In the config file it's `"ownTracking": { "make": "fomako" }` on the camera, or `{ "make": "other", "on": "81 0A 11 54 02 FF", "off": "81 0A 11 54 03 FF" }`. The makes don't share a standard: the two FoMaKo choices use the same bytes to mean opposite things, so match the manual and try it before a service.
 
-- The camera picks who to follow and how to frame them. Clicking a person, Follow by name, Close / Waist / Full, speed and headroom don't apply. Head position, auto zoom, auto tilt and what it does after losing someone are set on the camera's own web page.
+- The camera picks who to follow and how to frame them. Follow by name and Cue Live's own Close / Waist / Full, speed and headroom don't apply. What it does after losing someone is set on the camera's own web page.
 - The camera ignores pan and tilt while it tracks, so the joystick, a shot, a preset or Home turns its tracking off first and the move follows 0.3 seconds later.
-- The camera can't say whether it's tracking, so Cue Live shows what it last asked for. If tracking was turned on with the remote or the web page, **Stop All Tracking** (⌘.) turns it off.
+- **FoMaKo cameras with an AI Tracking web page** (checked against a K30NS) also show that page's settings under Track: Body, Speed, Head space, and behind **More tracking settings** Sensitivity, Placement, Auto zoom and Auto tilt. They're the camera's own settings, so they stay as set and show on its web page too. Click a person on the Next picture (their head works best) to have the camera follow them, which uses the page's Click Track; **Track** leaves the choice to the camera. Cue Live reads the camera about once a second, so the Track button and the badge say what the camera is really doing, even when its tracking was turned on with the remote.
+- Any other camera can't say whether it's tracking, so Cue Live shows what it last asked for. If tracking was turned on with the remote or the web page, **Stop All Tracking** (⌘.) turns it off.
 
 ### Tracking settings on a shot
 

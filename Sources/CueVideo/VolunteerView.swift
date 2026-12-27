@@ -142,8 +142,8 @@ struct BusMonitor: View {
     /// Clicking a person on Next follows them. On Live, a click only switches who an
     /// already-tracking camera follows, so a stray click can't start moving the live shot.
     func pick(_ camera: PTZCamera) -> ((CGPoint) -> Void)? {
-        // A camera that tracks by itself also picks who to follow.
-        guard !camera.tracksItself else { return nil }
+        // A camera that tracks by itself picks who to follow, unless it can be told.
+        guard !camera.tracksItself || tracker.canPoint(camera) else { return nil }
         guard title == "Next" || tracker.isTracking(camera.id) else { return nil }
         return { p in tracker.start(camera, at: p) }
     }
@@ -827,7 +827,7 @@ struct TrackButton: View {
             .buttonStyle(PressStyle())
             .disabled(!on && !tracker.canTrack(camera))
             .help(on ? "Stop following. Moving the joystick or recalling a shot also stops it."
-                  : camera.tracksItself ? "Turn on the camera's own tracking. The camera picks who to follow. Moving the joystick stops it."
+                  : camera.tracksItself ? "Turn on the camera's own tracking. The camera picks who to follow\(tracker.canPoint(camera) ? ", or click someone on the Next picture" : ""). Moving the joystick stops it."
                   : "Follow the person in the middle of the shot. Or click someone on the Next picture. Moving the joystick stops tracking.")
             if let s {
                 // The follow shot: tap to reframe. The highlighted one is what it's framing to.
@@ -858,12 +858,14 @@ struct TrackButton: View {
                 Text("Tracking starts when the camera gets there").font(.sans(11, .semibold)).foregroundStyle(T.accent)
                     .fixedSize(horizontal: false, vertical: true)
             } else if on || camera.tracksItself {
-                let problem = tracker.problems[camera.id]
+                let problem = tracker.problem(camera.id)
                 Text(problem ?? (on ? "The camera is tracking"
-                    : camera.ownTracking?.commands == nil ? "Add its tracking commands in Setup" : "Uses the camera's own tracking"))
+                    : camera.ownTracking?.commands == nil ? "Add its tracking commands in Setup"
+                    : tracker.canPoint(camera) ? "Off. Or click a person on Next" : "Uses the camera's own tracking"))
                     .font(.sans(11, problem != nil || on ? .semibold : .regular))
                     .foregroundStyle(problem != nil ? T.warning : on ? T.accent : T.inkSubtle)
                     .fixedSize(horizontal: false, vertical: true)
+                if let set = tracker.cameraSettings(camera.id) { CameraTrackingControls(camera: camera.id, settings: set) }
             } else {
                 if let problem = tracker.problems[camera.id] {
                     Text(problem).font(.sans(11, .semibold)).foregroundStyle(T.warning).fixedSize(horizontal: false, vertical: true)
@@ -879,6 +881,94 @@ struct TrackButton: View {
                     .menuStyle(.borderlessButton).fixedSize()
                     .disabled(CameraPicture.of(camera, store) == nil)
                     .help("Follow someone labelled in the stage scan")
+                }
+            }
+        }
+    }
+}
+
+/// The settings of a camera's own tracking, under Track: the ones for during a service, and the
+/// rest behind More. They're the camera's, so a change shows on its web page too.
+struct CameraTrackingControls: View {
+    let camera: UUID
+    let settings: CameraTrackingSettings
+    @State private var more = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TrackingChoices(camera: camera, setting: .body, settings: settings, label: false)
+            TrackingChoices(camera: camera, setting: .speed, settings: settings)
+            headSpace
+            Button { more = true } label: { Text("More tracking settings").font(.sans(11, .semibold)).foregroundStyle(T.accentStrong) }
+                .buttonStyle(.plain)
+                .popover(isPresented: $more, arrowEdge: .trailing) { all }
+        }
+    }
+
+    /// Everything the camera lets be set.
+    var all: some View {
+        VStack(alignment: .leading, spacing: T.s2) {
+            Text("The camera's own tracking").font(.sans(13, .bold)).foregroundStyle(T.ink)
+            ForEach(TrackingSetting.allCases, id: \.self) { s in
+                TrackingChoices(camera: camera, setting: s, settings: settings, labelWidth: 74)
+            }
+        }
+        .padding(T.s4).frame(width: 310)
+    }
+
+    @ViewBuilder var headSpace: some View {
+        let all = TrackingSetting.headSpace.choices
+        if let v = settings.values[.headSpace], let i = all.firstIndex(where: { $0.value == v }) {
+            HStack(spacing: 4) {
+                Text("Head space").font(.sans(11)).foregroundStyle(T.inkMuted).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                step("minus", i - 1, all)
+                Text(all[i].name).font(.system(size: 11, design: .monospaced)).foregroundStyle(T.ink).frame(width: 28)
+                step("plus", i + 1, all)
+            }
+            .help("The camera's Head Space setting")
+        }
+    }
+
+    func step(_ icon: String, _ to: Int, _ all: [TrackingSetting.Choice]) -> some View {
+        let off = !all.indices.contains(to)
+        return Button { AutoTracker.shared.set(.headSpace, to: all[to].value, camera: camera) } label: {
+            Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(T.ink)
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: T.rSM).fill(T.surfaceSunken))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(off).opacity(off ? 0.4 : 1)
+    }
+}
+
+/// One setting of a camera's own tracking as a row of buttons, the current one lit. Nothing for
+/// a setting the camera doesn't have.
+struct TrackingChoices: View {
+    let camera: UUID
+    let setting: TrackingSetting
+    let settings: CameraTrackingSettings
+    var label = true
+    var labelWidth: CGFloat? = nil
+
+    var body: some View {
+        if let now = settings.values[setting] {
+            HStack(spacing: 2) {
+                if label {
+                    Text(setting.label).font(.sans(11)).foregroundStyle(T.inkMuted).lineLimit(1).fixedSize()
+                        .frame(width: labelWidth, alignment: .leading).padding(.trailing, 2)
+                }
+                ForEach(setting.choices, id: \.self) { c in
+                    Button { AutoTracker.shared.set(setting, to: c.value, camera: camera) } label: {
+                        Text(c.name).font(.sans(11, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(now == c.value ? T.onAction : T.inkMuted)
+                            .frame(maxWidth: .infinity).frame(height: 24)
+                            .background(RoundedRectangle(cornerRadius: T.rSM).fill(now == c.value ? T.accent : T.surfaceSunken))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .help("\(setting.label): \(c.name)")
                 }
             }
         }
