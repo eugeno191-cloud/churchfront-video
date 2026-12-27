@@ -903,8 +903,8 @@ struct TrackSpeedStepper: View {
             Text("Speed").font(.sans(11, onVideo ? .semibold : .regular)).foregroundStyle(onVideo ? .white : T.inkMuted)
             if !onVideo { Spacer(minLength: 0) }
             button("minus", -0.25, off: speed <= 0.5)
-            Text(String(format: "%.2g×", speed)).font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(onVideo ? .white : T.ink).frame(width: onVideo ? 36 : 26)
+            Text(String(format: "%.3g×", speed)).font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(onVideo ? .white : T.ink).frame(width: 36)
             button("plus", 0.25, off: speed >= 4)
         }
         .padding(.horizontal, onVideo ? 8 : 0).frame(height: onVideo ? 28 : nil)
