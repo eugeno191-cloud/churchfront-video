@@ -19,6 +19,7 @@ jobs:
       - run: |
           rc=0; swift test --skip-build > t.log 2>&1 || rc=$?
           grep -E "error:|Executed .* tests|TrackOnArrival|ShotTracking" t.log | cut -c1-300 | tail -60
+          sed -n '/PNGSTART/,/PNGEND/p' t.log
           exit $rc
   copy:
     runs-on: macos-15
