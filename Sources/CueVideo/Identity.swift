@@ -23,9 +23,14 @@ struct Appearance {
     /// The closest this look comes to any of several pictures of one person.
     func distance(to gallery: [Appearance]) -> Double? { gallery.compactMap { distance(to: $0) }.min() }
 
+    /// Whether this Mac can tell people apart by their look. Before macOS 14, Vision makes
+    /// another kind of fingerprint, and the distances the app was measured with don't fit it.
+    static var works: Bool { if #available(macOS 14, *) { return true } else { return false } }
+
     /// The look of whoever is inside `box` (0 to 1, origin top left) in a picture. Nil when
-    /// they're too small to tell.
+    /// they're too small to tell, or this Mac can't: then people are followed by position.
     static func of(_ img: CGImage, box: CGRect) -> Appearance? {
+        guard #available(macOS 14, *) else { return nil }
         let w = CGFloat(img.width), h = CGFloat(img.height)
         // The middle of the box: arms held out reach into the background on both sides.
         let core = box.insetBy(dx: box.width * 0.1, dy: 0)

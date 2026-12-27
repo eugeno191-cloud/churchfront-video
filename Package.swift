@@ -1,9 +1,13 @@
 // swift-tools-version:5.9
 import PackageDescription
 
+// MACOS12=1 lowers the oldest macOS to 12, for Macs that can't go newer, such as the 2014 Mac
+// mini. build.sh sets it, because the design kit has to be lowered along with it.
+let oldest: SupportedPlatform = Context.environment["MACOS12"] == "1" ? .macOS(.v12) : .macOS(.v14)
+
 let package = Package(
     name: "CueVideo",
-    platforms: [.macOS(.v14)],
+    platforms: [oldest],
     products: [
         .executable(name: "CueVideo", targets: ["CueVideo"]),
         // The MCP server Claude uses to control CueVideo (ships inside CueVideo.app).

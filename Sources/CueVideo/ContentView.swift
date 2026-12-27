@@ -102,7 +102,7 @@ struct TopBar: View {
         .frame(height: TopBar.height)
         .background(T.toolbar)
         .background(GeometryReader { g in
-            Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
+            Color.clear.onAppear { width = g.size.width }.onChanged(of: g.size.width) { _, w in width = w }
         })
     }
 }
@@ -304,8 +304,8 @@ struct LinkBanner: View {
         if atem.simulated {
             HStack(spacing: T.s3) {
                 Text("Offline mode: practice only. Nothing goes to the switcher.")
-                Button("Connect to the switcher") { Booth.shared.goOnline() }
-                    .buttonStyle(.plain).underline()
+                Button { Booth.shared.goOnline() } label: { Text("Connect to the switcher").underline() }
+                    .buttonStyle(.plain)
                     .help("Leave offline mode and reach for the switcher at the address in Setup")
             }
             .font(.sans(13, .semibold)).foregroundStyle(T.onAction)

@@ -1,12 +1,26 @@
 #!/bin/zsh
 # Builds "Cue Live.app" (release) next to this script.
 # ./build.sh share builds for Intel and Apple silicon Macs and zips it for other people to download.
+# MACOS12=1 ./build.sh share makes one that also opens on macOS 12 and 13.
 # The executable inside and the MCP binary keep their CueVideo names on purpose.
 set -e
 cd "$(dirname "$0")"
 MODE=${1:-release}
 ARCHS=()
 if [ "$MODE" = share ]; then SHARE=1; MODE=release; ARCHS=(--arch arm64 --arch x86_64); fi
+OLDEST=14.0
+if [ "$MACOS12" = 1 ]; then
+  export MACOS12
+  OLDEST=12.0
+  # Churchfront's design kit asks for macOS 14, though one line of it is all that needs more than
+  # 12, and Cue Live doesn't use that line. This lowers a scratch copy, never the kit itself.
+  KIT=Packages/churchfront-kit
+  if [ ! -d "$KIT" ]; then MACOS12=0 swift package resolve; MACOS12=0 swift package edit churchfront-kit; fi
+  sed -i '' 's/\.macOS(\.v14)/.macOS(.v12)/' "$KIT/Package.swift"
+  sed -i '' 's/\.tracking(1\.4)//' "$KIT/Sources/CueDesign/SignalFont.swift"
+  # Put back the normal kit afterwards, so a plain build works again.
+  trap 'MACOS12=0 swift package unedit --force churchfront-kit' EXIT
+fi
 swift build -c $MODE $ARCHS
 BIN="$(swift build -c $MODE $ARCHS --show-bin-path)/CueVideo"
 APP="Cue Live.app"
@@ -30,7 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>1.3.0</string>
   <key>CFBundleVersion</key><string>12</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>$OLDEST</string>
   <key>NSHumanReadableCopyright</key><string>A modified version of Churchfront Video, Copyright 2026 Churchfront LLC, under the Apache License 2.0. Not affiliated with or endorsed by Churchfront LLC.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -54,6 +68,8 @@ touch "$APP"
 echo "Built $(pwd)/$APP"
 if [ -n "$SHARE" ]; then
   mkdir -p dist
-  ditto -c -k --keepParent "$APP" dist/Cue-Live-mac.zip
-  echo "Zipped $(pwd)/dist/Cue-Live-mac.zip"
+  ZIP=dist/Cue-Live-mac.zip
+  [ "$MACOS12" = 1 ] && ZIP=dist/Cue-Live-mac-macOS12.zip
+  ditto -c -k --keepParent "$APP" $ZIP
+  echo "Zipped $(pwd)/$ZIP"
 fi

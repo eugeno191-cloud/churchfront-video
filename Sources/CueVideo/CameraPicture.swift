@@ -152,7 +152,7 @@ private struct TrackedPicture: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture(coordinateSpace: .local) { p in
+            .onClick { p in
                 guard let onPick, box.width > 0, box.contains(p) else { return }
                 onPick(CGPoint(x: (p.x - box.minX) / box.width, y: (p.y - box.minY) / box.height))
             }
