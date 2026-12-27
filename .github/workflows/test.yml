@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
           sed -n '/PNGSTART/,/PNGEND/p' t.log
           exit $rc
   copy:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -31,53 +31,3 @@ jobs:
           defaults read "$PWD/Cue Live.app/Contents/Info" CFBundleShortVersionString; lipo -archs "Cue Live.app/Contents/MacOS/CueVideo"; shasum -a 256 dist/*.zip
       - uses: actions/upload-artifact@v4
         with: { name: cue-live-1.3.0, path: dist/Cue-Live-mac.zip, retention-days: 14 }
-  build:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - name: Build
-        run: |
-          git -c user.name=ci -c user.email=ci@localhost merge --no-edit origin/claude/project-thread-qadvpi
-          MACOS12=1 ./build.sh share > share.log 2>&1 || { grep error: share.log | sort -u; tail -20 share.log; exit 1; }
-          for b in CueVideo cuevideo-mcp; do lipo -archs "Cue Live.app/Contents/MacOS/$b"; vtool -show-build "Cue Live.app/Contents/MacOS/$b" | grep minos; done
-          defaults read "$PWD/Cue Live.app/Contents/Info" CFBundleShortVersionString
-          defaults read "$PWD/Cue Live.app/Contents/Info" LSMinimumSystemVersion
-          shasum -a 256 dist/*.zip
-      - uses: actions/upload-artifact@v4
-        with: { name: cue-live-1.3.0-macos12, path: dist/Cue-Live-mac-macOS12.zip, retention-days: 14 }
-      - name: Pretend booth run
-        env: { APPBIN: "./Cue Live.app/Contents/MacOS/CueVideo" }
-        run: |
-          python3 Tools/fake_atem.py 9910 --cams > atem.log 2>&1 &
-          sleep 2; mkdir -p shots
-          CUEVIDEO_HOST=127.0.0.1 CUEVIDEO_FAKECAMS=127.0.0.1 CUEVIDEO_SELFTEST=1 CUEVIDEO_SNAPSHOT=$PWD/shots "$APPBIN" > self.log 2>&1 &
-          P=$!; for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 2; done
-          if kill $P 2>/dev/null; then echo "STILL RUNNING, stopped"; else rc=0; wait $P || rc=$?; echo "ENDED ITSELF rc=$rc"; fi
-          tail -30 self.log; ls -l shots
-  older:
-    runs-on: macos-15-intel
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - name: Tests on the older-Mac path
-        run: |
-          git -c user.name=ci -c user.email=ci@localhost merge --no-edit origin/claude/project-thread-qadvpi
-          sed -i '' -E '/defaultSize/!s/#available\(macOS 1[34], \*\)/Bool(false)/' Sources/CueVideo/OlderMacs.swift Sources/CueVideo/Identity.swift
-          git diff --stat
-          swift build --build-tests > b.log 2>&1 || { grep error: b.log | sort -u; exit 1; }
-          rc=0; swift test --skip-build > t.log 2>&1 || rc=$?
-          grep -E "error:|Executed .* tests" t.log | cut -c1-300 | tail -40
-          sed -n '/PNGSTART/,/PNGEND/p' t.log
-          echo "tests rc=$rc"
-      - name: Pretend booth run on the older-Mac path
-        env: { APPBIN: .build/debug/CueVideo }
-        run: |
-          python3 Tools/fake_atem.py 9910 --cams > atem.log 2>&1 &
-          sleep 2; mkdir -p shots
-          CUEVIDEO_HOST=127.0.0.1 CUEVIDEO_FAKECAMS=127.0.0.1 CUEVIDEO_SELFTEST=1 CUEVIDEO_SNAPSHOT=$PWD/shots "$APPBIN" > self.log 2>&1 &
-          P=$!; for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 2; done
-          if kill $P 2>/dev/null; then echo "STILL RUNNING, stopped"; else rc=0; wait $P || rc=$?; echo "ENDED ITSELF rc=$rc"; fi
-          tail -30 self.log; ls -l shots
