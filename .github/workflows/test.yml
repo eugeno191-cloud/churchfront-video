@@ -26,7 +26,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: ./build.sh share > s.log 2>&1 || { grep error: s.log | sort -u; tail -20 s.log; exit 1; }
+      - run: |
+          ./build.sh share > s.log 2>&1 || { grep error: s.log | sort -u; tail -20 s.log; exit 1; }
       - uses: actions/upload-artifact@v4
         with: { name: cue-live-test, path: dist/Cue-Live-mac.zip, retention-days: 14 }
   macos12:
