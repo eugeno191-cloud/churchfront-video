@@ -1413,7 +1413,15 @@ public final class PTZController: ObservableObject {
     public func deleteCameraPreset(_ n: Int, camera id: UUID, done: @escaping (String?) -> Void) {
         queue.async {
             guard let l = self.links[id] else { DispatchQueue.main.async { done("That camera isn't set up.") }; return }
-            l.deletePreset(n) { why in DispatchQueue.main.async { done(why) } }
+            l.deletePreset(n) { why in
+                DispatchQueue.main.async {
+                    // Its tracking settings go with it, so the next preset saved there starts clean.
+                    if why == nil, let i = self.cameras.firstIndex(where: { $0.id == id }), self.cameras[i].presetTracking[n] != nil {
+                        self.cameras[i].presetTracking[n] = nil
+                    }
+                    done(why)
+                }
+            }
         }
     }
 

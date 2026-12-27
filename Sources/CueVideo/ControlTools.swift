@@ -444,8 +444,7 @@ enum ControlTools {
                     ["source": expo(x), "changed": changed, "skipped": skipped]))
         case "recall_shot":
             let c = try cam(a, changing: true), sh = try shot(c, a["shot"])
-            ptz.go(to: sh, camera: c.id)
-            if sh.kind == .position { AutoTracker.shared.sent(c.id, to: .shot(sh.id)) }
+            AutoTracker.shared.go(to: sh, camera: c.id)
             done(ok("\(c.name): \(sh.name)" + (sh.kind == .position && sh.tracking?.start == true ? ". Tracking starts when it gets there." : "")))
         case "save_shot":
             let c = try cam(a, changing: false)
@@ -469,8 +468,7 @@ enum ControlTools {
             done(ok("Deleted \(sh.name) from \(c.name)"))
         case "recall_camera_preset":
             let c = try cam(a, changing: true), n = try preset(c, a["preset"])
-            ptz.recall(n, camera: c.id)
-            AutoTracker.shared.sent(c.id, to: .preset(n))
+            AutoTracker.shared.recall(n, camera: c.id)
             done(ok("\(c.name): preset \(n) \(ptz.presetNames(c)[n] ?? "")" + (c.presetTracking[n]?.start == true ? ". Tracking starts when it gets there." : "")))
         case "set_shot_tracking":
             let c = try cam(a, changing: false)
@@ -478,13 +476,15 @@ enum ControlTools {
             let sh = a["shot"] == nil ? nil : try shot(c, a["shot"])
             if let sh, sh.kind != .position { throw fail("\(sh.name) is an exposure shot. Tracking settings go on position shots.") }
             let n = sh == nil ? try preset(c, a["preset"]) : 0
-            if a["speed"] is NSNull == false, let v = a["speed"], !(0.5...4).contains(dbl(v)) { throw fail("speed is 0.5 to 4.") }
+            let speed = (a["speed"] as? NSNumber)?.doubleValue
+            if let speed, !(0.5...4).contains(speed) { throw fail("speed is 0.5 to 4.") }
             if let z = a["size"] as? String, z != "auto", ShotSize(rawValue: z) == nil { throw fail("size is shoulders, waist, full or auto.") }
-            var t = a["reset"] as? Bool == true ? ShotTracking() : (sh.map(\.tracking) ?? c.presetTracking[n]) ?? ShotTracking()
+            let had = sh == nil ? c.presetTracking[n] : sh?.tracking
+            var t = a["reset"] as? Bool == true ? ShotTracking() : had ?? ShotTracking()
             if let v = a["start"] as? Bool { t.start = v }
             if let z = a["size"] as? String { t.size = z == "auto" ? nil : z }
             if let v = intValue(a["headroom"]) { t.headroom = v }
-            if a["speed"] != nil, !(a["speed"] is NSNull) { t.speed = dbl(a["speed"]) }
+            if let speed { t.speed = speed }
             let place: AutoTracker.Place = sh.map { .shot($0.id) } ?? .preset(n)
             ShotTrackingSheet.save(t, camera: c.id, place)
             done(ok("Tracking settings saved for \(sh?.name ?? ptz.presetNames(c)[n] ?? "preset \(n)") on \(c.name)", ["tracking": trackingReport(t)]))
@@ -785,13 +785,17 @@ enum ControlTools {
         let cams = ptz.cameras.map { c -> [String: Any] in
             let x = ptz.exposure[c.id]
             let presets = ptz.presetNames(c).sorted { $0.key < $1.key }.map { n, name -> [String: Any] in
-                ["number": n, "name": name, "kind": (ptz.exposurePresets[c.id]?.contains(n) ?? false) ? "exposure" : "position"]
-                    .merging(c.presetTracking[n].map { ["tracking": trackingReport($0)] } ?? [:]) { a, _ in a }
+                var d: [String: Any] = ["number": n, "name": name, "kind": (ptz.exposurePresets[c.id]?.contains(n) ?? false) ? "exposure" : "position"]
+                if let t = c.presetTracking[n] { d["tracking"] = trackingReport(t) }
+                return d
             }
             let shots = c.shots.map { sh -> [String: Any] in
-                sh.kind == .position ? ["name": sh.name, "kind": "position", "pan": sh.pan, "tilt": sh.tilt, "zoom": sh.zoom]
-                                        .merging(sh.tracking.map { ["tracking": trackingReport($0)] } ?? [:]) { a, _ in a }
-                                     : ["name": sh.name, "kind": "exposure"].merging(expo(sh.exposure ?? PTZExposure())) { a, _ in a }
+                guard sh.kind == .position else {
+                    return ["name": sh.name, "kind": "exposure"].merging(expo(sh.exposure ?? PTZExposure())) { a, _ in a }
+                }
+                var d: [String: Any] = ["name": sh.name, "kind": "position", "pan": sh.pan, "tilt": sh.tilt, "zoom": sh.zoom]
+                if let t = sh.tracking { d["tracking"] = trackingReport(t) }
+                return d
             }
             var d: [String: Any] = [
                 "name": c.name, "host": c.host, "protocol": c.proto.rawValue, "atem_input": c.atemInput.map { $0 as Any } ?? NSNull(),

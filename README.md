@@ -162,6 +162,15 @@ In the config file it's `"ownTracking": { "make": "fomako" }` on the camera, or 
 - The camera ignores pan and tilt while it tracks, so the joystick, a shot, a preset or Home turns its tracking off first and the move follows 0.3 seconds later.
 - The camera can't say whether it's tracking, so Cue Live shows what it last asked for. If tracking was turned on with the remote or the web page, **Stop All Tracking** (⌘.) turns it off.
 
+### Tracking settings on a shot
+
+Right-click a shot or a preset in the shot grid and choose **Tracking settings…** to give it its own:
+
+- **Start tracking when the camera gets there:** one press on the shot moves the camera, waits for it to hold still, then starts tracking. This works with Cue Live's tracking and with a camera's own. Moving the joystick or choosing another shot on the way cancels it.
+- **Framing, headroom and speed:** used while the camera is on that shot. Anything not set follows the shared settings. These only apply to Cue Live's tracking; a camera using its own frames people itself.
+
+A walking figure marks tiles with settings of their own: solid when the shot starts tracking, faint when it doesn't. The speed and headroom steppers under Track change the shot's values until tracking stops, without saving them. In the config file it's `"tracking": { "start": true, "size": "waist", "headroom": 1, "speed": 0.75 }` on a shot, and `presetTracking` (by preset number) on the camera. Claude can use `set_shot_tracking`.
+
 ### Telling people apart
 
 Tracking keeps to one person by what they look like (clothes, build and colouring, worked out on this Mac with Apple's Vision framework), as well as by where they were. When two people cross it stays with the one it was following. After losing sight it waits for that person and does not pick up whoever is nearest; the badge says "Lost them, looking" until they're back, and clicking a person on the picture follows them instead. It is not face recognition and stores nothing between runs. People dressed alike are harder to tell apart: then it carries on by position while they're in sight.

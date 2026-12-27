@@ -460,7 +460,7 @@ struct ExposureShots: View {
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(shots) { s in
-                        item(s.name, nil, used: lastUsed == "shot:\(s.id)") { ptz.go(to: s, camera: camera.id); lastUsed = "shot:\(s.id)" }
+                        item(s.name, nil, used: lastUsed == "shot:\(s.id)") { AutoTracker.shared.go(to: s, camera: camera.id); lastUsed = "shot:\(s.id)" }
                             .contextMenu {
                                 Button("Update to the camera's exposure now") {
                                     ptz.saveShot("", camera: camera.id, kind: .exposure, replacing: s.id) { if !$0 { problem = ShotDeck.noReading } }
@@ -472,7 +472,7 @@ struct ExposureShots: View {
                     }
                     ForEach(presets, id: \.self) { n in
                         item(ptz.presetNames(camera)[n] ?? "Preset \(n)", "ON CAMERA", used: lastUsed == "preset:\(n)") {
-                            ptz.recall(n, camera: camera.id); lastUsed = "preset:\(n)"
+                            AutoTracker.shared.recall(n, camera: camera.id); lastUsed = "preset:\(n)"
                         }
                     }
                     if shots.isEmpty && presets.isEmpty {

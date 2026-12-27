@@ -244,9 +244,23 @@ final class AutoTracker: ObservableObject {
         }
     }
 
+    /// Sends a camera to a saved shot. Every button, key and tool that recalls one comes through
+    /// here, so its tracking settings always apply. An exposure shot leaves the camera, and any
+    /// tracking, where it is.
+    func go(to shot: PTZShot, camera id: UUID) {
+        ptz.go(to: shot, camera: id)
+        if shot.kind == .position { sent(id, to: .shot(shot.id)) }
+    }
+
+    /// Sends a camera to a preset of its own.
+    func recall(_ n: Int, camera id: UUID) {
+        ptz.recall(n, camera: id)
+        if ptz.exposurePresets[id]?.contains(n) != true { sent(id, to: .preset(n)) }
+    }
+
     /// A camera was just sent to a shot or preset. Its tracking settings hold until the camera
     /// is moved some other way, and if it says so, tracking starts when the camera gets there.
-    func sent(_ id: UUID, to place: Place) {
+    private func sent(_ id: UUID, to place: Place) {
         places[id] = place
         cancelTrip(id)
         guard placeSettings(id)?.start == true else { return }

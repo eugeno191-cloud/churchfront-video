@@ -897,7 +897,7 @@ struct ShotEditor: View {
                         } else {
                             number("Gain", exposure($s, \.gain)); number("Shutter", exposure($s, \.shutter)); number("Iris", exposure($s, \.iris))
                         }
-                        Button("Recall") { ptz.go(to: s, camera: camera.id) }
+                        Button("Recall") { AutoTracker.shared.go(to: s, camera: camera.id) }
                             .help("Sends this to \(camera.name) now. Check it isn't live first.")
                         Button("Update to now") { ptz.saveShot("", camera: camera.id, kind: s.kind, replacing: s.id) }
                         Button { move(s.id, -1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless)
@@ -919,7 +919,7 @@ struct ShotEditor: View {
                             Text(presets[n] ?? "").font(.sans(12)).frame(width: 160, alignment: .leading)
                             Text((ptz.exposurePresets[camera.id]?.contains(n) ?? false) ? "Exposure" : "Position")
                                 .font(.sans(11)).foregroundStyle(T.inkMuted).frame(width: 70, alignment: .leading)
-                            Button("Recall") { ptz.recall(n, camera: camera.id) }
+                            Button("Recall") { AutoTracker.shared.recall(n, camera: camera.id) }
                             Button("Delete from camera…") { deletingPreset = n }
                         }
                     }

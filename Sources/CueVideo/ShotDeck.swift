@@ -79,11 +79,10 @@ final class ShotDeckState: ObservableObject {
 
     func go(_ item: DeckItem, camera c: PTZCamera, _ ptz: PTZController) {
         switch item {
-        case .shot(let s): ptz.go(to: s, camera: c.id)
-        case .preset(let n, _): ptz.recall(n, camera: c.id)
+        case .shot(let s): AutoTracker.shared.go(to: s, camera: c.id)
+        case .preset(let n, _): AutoTracker.shared.recall(n, camera: c.id)
         }
         lastUsed[c.id] = item.key
-        AutoTracker.shared.sent(c.id, to: item.place)
     }
 
     /// A tile's key, pressed: sends the camera on Next to that tile on the page it's showing.
