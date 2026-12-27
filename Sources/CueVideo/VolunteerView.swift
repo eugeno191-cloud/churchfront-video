@@ -142,6 +142,8 @@ struct BusMonitor: View {
     /// Clicking a person on Next follows them. On Live, a click only switches who an
     /// already-tracking camera follows, so a stray click can't start moving the live shot.
     func pick(_ camera: PTZCamera) -> ((CGPoint) -> Void)? {
+        // A camera that tracks by itself also picks who to follow.
+        guard !camera.tracksItself else { return nil }
         guard title == "Next" || tracker.isTracking(camera.id) else { return nil }
         return { p in tracker.start(camera, at: p) }
     }
@@ -186,9 +188,12 @@ struct BusMonitor: View {
                     TrackingBadge(phase: s.phase) { tracker.stop(camera.id) }
                     // The Frame panel only reaches the camera on Next, so once a tracking
                     // camera is taken Live its follow speed is nudged from here.
-                    if title == "Live" { TrackSpeedStepper(onVideo: true) }
+                    if title == "Live" { TrackSpeedStepper(onVideo: true, camera: camera.id) }
                 }
                 .padding(T.s3)
+            } else if let camera, tracker.tracksItself(camera.id) {
+                TrackingBadge(phase: .following, words: "Camera tracking") { tracker.stop(camera.id) }
+                    .padding(T.s3)
             }
         }
         .overlay(alignment: .bottomLeading) {
@@ -455,7 +460,7 @@ struct ExposureShots: View {
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(shots) { s in
-                        item(s.name, nil, used: lastUsed == "shot:\(s.id)") { ptz.go(to: s, camera: camera.id); lastUsed = "shot:\(s.id)" }
+                        item(s.name, nil, used: lastUsed == "shot:\(s.id)") { AutoTracker.shared.go(to: s, camera: camera.id); lastUsed = "shot:\(s.id)" }
                             .contextMenu {
                                 Button("Update to the camera's exposure now") {
                                     ptz.saveShot("", camera: camera.id, kind: .exposure, replacing: s.id) { if !$0 { problem = ShotDeck.noReading } }
@@ -467,7 +472,7 @@ struct ExposureShots: View {
                     }
                     ForEach(presets, id: \.self) { n in
                         item(ptz.presetNames(camera)[n] ?? "Preset \(n)", "ON CAMERA", used: lastUsed == "preset:\(n)") {
-                            ptz.recall(n, camera: camera.id); lastUsed = "preset:\(n)"
+                            AutoTracker.shared.recall(n, camera: camera.id); lastUsed = "preset:\(n)"
                         }
                     }
                     if shots.isEmpty && presets.isEmpty {
@@ -804,24 +809,26 @@ struct TrackButton: View {
 
     var body: some View {
         let s = tracker.sessions[camera.id]
+        let on = tracker.isTracking(camera.id)
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                if s != nil { tracker.stop(camera.id) } else { tracker.start(camera) }
+                if on { tracker.stop(camera.id) } else { tracker.start(camera) }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "figure.walk").font(.system(size: 12, weight: .bold))
-                    LabelText(s == nil ? "Track" : "Tracking", size: 11)
+                    LabelText(on ? "Tracking" : "Track", size: 11)
                 }
-                .foregroundStyle(s == nil ? T.ink : T.onAction)
+                .foregroundStyle(on ? T.onAction : T.ink)
                 .frame(maxWidth: .infinity).frame(height: 30)
                 .contentShape(Rectangle())
-                .background(RoundedRectangle(cornerRadius: T.rSM).fill(s == nil ? Color.clear : T.accent))
-                .overlay(RoundedRectangle(cornerRadius: T.rSM).stroke(s == nil ? T.lineStrong : T.accent))
+                .background(RoundedRectangle(cornerRadius: T.rSM).fill(on ? T.accent : Color.clear))
+                .overlay(RoundedRectangle(cornerRadius: T.rSM).stroke(on ? T.accent : T.lineStrong))
             }
             .buttonStyle(PressStyle())
-            .disabled(CameraPicture.of(camera, store) == nil)
-            .help(s == nil ? "Follow the person in the middle of the shot. Or click someone on the Next picture. Moving the joystick stops tracking."
-                           : "Stop following. Moving the joystick or recalling a shot also stops it.")
+            .disabled(!on && !tracker.canTrack(camera))
+            .help(on ? "Stop following. Moving the joystick or recalling a shot also stops it."
+                  : camera.tracksItself ? "Turn on the camera's own tracking. The camera picks who to follow. Moving the joystick stops it."
+                  : "Follow the person in the middle of the shot. Or click someone on the Next picture. Moving the joystick stops tracking.")
             if let s {
                 // The follow shot: tap to reframe. The highlighted one is what it's framing to.
                 HStack(spacing: 2) {
@@ -837,13 +844,30 @@ struct TrackButton: View {
                     }
                 }
                 // Follow speed, right here so it can be nudged during a service.
-                TrackSpeedStepper()
-                HeadroomStepper(size: s.size)
+                TrackSpeedStepper(camera: camera.id)
+                HeadroomStepper(size: s.size, camera: camera.id)
+                if s.speed != nil || s.headroom != nil {
+                    Text("Using this shot's own settings").font(.sans(11)).foregroundStyle(T.inkSubtle)
+                        .help("Changes here last until tracking stops. To keep them, right-click the shot and choose Tracking settings.")
+                }
                 Text([TrackingBadge.words(s.phase), s.person, s.phase == .following ? s.size.name : nil].compactMap { $0 }.joined(separator: " · "))
                     .font(.sans(11, .semibold))
                     .foregroundStyle(s.phase == .following ? T.accent : T.warning)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if tracker.arriving.contains(camera.id) {
+                Text("Tracking starts when the camera gets there").font(.sans(11, .semibold)).foregroundStyle(T.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if on || camera.tracksItself {
+                let problem = tracker.problems[camera.id]
+                Text(problem ?? (on ? "The camera is tracking"
+                    : camera.ownTracking?.commands == nil ? "Add its tracking commands in Setup" : "Uses the camera's own tracking"))
+                    .font(.sans(11, problem != nil || on ? .semibold : .regular))
+                    .foregroundStyle(problem != nil ? T.warning : on ? T.accent : T.inkSubtle)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
+                if let problem = tracker.problems[camera.id] {
+                    Text(problem).font(.sans(11, .semibold)).foregroundStyle(T.warning).fixedSize(horizontal: false, vertical: true)
+                }
                 Text("Or click a person on Next").font(.sans(11)).foregroundStyle(T.inkSubtle)
                 // People labelled in the stage scan can be followed by name, wherever they are in the shot.
                 if !cast.names.isEmpty {
@@ -867,15 +891,20 @@ struct TrackSpeedStepper: View {
     @EnvironmentObject var store: ConfigStore
     /// Over a picture: white on a dark pill, sized to itself.
     var onVideo = false
+    /// The camera it's for. If its shot set a speed, this changes that, for this run only.
+    var camera: UUID?
+    @ObservedObject var tracker = AutoTracker.shared
+
+    private var own: Double? { camera.flatMap { tracker.sessions[$0]?.speed } }
 
     var body: some View {
-        let speed = store.config.trackSpeed
+        let speed = own ?? store.config.trackSpeed
         HStack(spacing: 4) {
             Text("Speed").font(.sans(11, onVideo ? .semibold : .regular)).foregroundStyle(onVideo ? .white : T.inkMuted)
             if !onVideo { Spacer(minLength: 0) }
             button("minus", -0.25, off: speed <= 0.5)
-            Text(String(format: "%.2g×", speed)).font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(onVideo ? .white : T.ink).frame(width: onVideo ? 36 : 26)
+            Text(String(format: "%.3g×", speed)).font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(onVideo ? .white : T.ink).frame(width: 36)
             button("plus", 0.25, off: speed >= 4)
         }
         .padding(.horizontal, onVideo ? 8 : 0).frame(height: onVideo ? 28 : nil)
@@ -885,7 +914,9 @@ struct TrackSpeedStepper: View {
 
     func button(_ icon: String, _ step: Double, off: Bool) -> some View {
         Button {
-            store.update { $0.trackSpeed = min(4, max(0.5, (($0.trackSpeed + step) * 4).rounded() / 4)) }
+            func next(_ v: Double) -> Double { min(4, max(0.5, ((v + step) * 4).rounded() / 4)) }
+            if let camera, let own { tracker.nudge(camera, speed: next(own)) }
+            else { store.update { $0.trackSpeed = next($0.trackSpeed) } }
         } label: {
             Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(onVideo ? .white : T.ink)
                 .frame(width: onVideo ? 24 : 22, height: 20)
@@ -902,6 +933,11 @@ struct TrackSpeedStepper: View {
 struct HeadroomStepper: View {
     @EnvironmentObject var store: ConfigStore
     let size: ShotSize
+    /// The camera it's for. If its shot set headroom, this changes that, for this run only.
+    var camera: UUID?
+    @ObservedObject var tracker = AutoTracker.shared
+
+    private var own: Int? { camera.flatMap { tracker.sessions[$0]?.headroom } }
 
     static let step = 0.02
     static let range = 0.1...0.45
@@ -911,7 +947,7 @@ struct HeadroomStepper: View {
     static func label(_ n: Int) -> String { n == 0 ? "Std" : (n > 0 ? "+\(n)" : "\u{2212}\(-n)") }
 
     var body: some View {
-        let eye = size.eyeLine, std = size.standard.eyeLine ?? eye
+        let eye = size.eyeLine(headroom: own), std = size.standard.eyeLine ?? eye
         HStack(spacing: 4) {
             Text("Headroom").font(.sans(11)).foregroundStyle(T.inkMuted).lineLimit(1).fixedSize()
             Spacer(minLength: 0)
@@ -921,7 +957,7 @@ struct HeadroomStepper: View {
             button("plus", 1, off: eye >= Self.range.upperBound - 0.001)
         }
         .help("Space above the head on the \(size.name.lowercased()) shot. Minus gives less, plus gives more.")
-        .contextMenu { Button("Back to standard") { set(std) } }
+        .contextMenu { Button("Back to standard") { if let camera, own != nil { tracker.nudge(camera, headroom: 0) } else { set(std) } } }
     }
 
     func set(_ v: Double) {
@@ -933,9 +969,10 @@ struct HeadroomStepper: View {
         }
     }
 
-    func button(_ icon: String, _ dir: Double, off: Bool) -> some View {
+    func button(_ icon: String, _ dir: Int, off: Bool) -> some View {
         Button {
-            let v = min(Self.range.upperBound, max(Self.range.lowerBound, size.eyeLine + dir * Self.step))
+            if let camera, let own { tracker.nudge(camera, headroom: own + dir); return }
+            let v = min(Self.range.upperBound, max(Self.range.lowerBound, size.eyeLine + Double(dir) * Self.step))
             set((v * 100).rounded() / 100)
         } label: {
             Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(T.ink)
@@ -951,6 +988,8 @@ struct HeadroomStepper: View {
 /// Shown on a monitor whose camera is tracking, with a button to stop it.
 struct TrackingBadge: View {
     let phase: AutoTracker.Phase
+    /// Says this instead of what the phase means.
+    var words: String? = nil
     let stop: () -> Void
 
     static func words(_ p: AutoTracker.Phase?) -> String? {
@@ -967,7 +1006,7 @@ struct TrackingBadge: View {
         Button(action: stop) {
             HStack(spacing: 6) {
                 Image(systemName: "figure.walk").font(.system(size: 11, weight: .bold))
-                Text(Self.words(phase)?.uppercased() ?? "").font(.sans(11, .bold)).tracking(0.8)
+                Text((words ?? Self.words(phase) ?? "").uppercased()).font(.sans(11, .bold)).tracking(0.8)
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
             }
             .foregroundStyle(phase == .following ? T.onAction : .black)

@@ -19,6 +19,19 @@ enum DeckItem: Hashable {
         case .preset(let n, _): "preset:\(n)"
         }
     }
+    var place: AutoTracker.Place {
+        switch self {
+        case .shot(let s): .shot(s.id)
+        case .preset(let n, _): .preset(n)
+        }
+    }
+    /// How the camera tracks from here, when this place has its own settings.
+    func tracking(_ c: PTZCamera) -> ShotTracking? {
+        switch self {
+        case .shot(let s): s.tracking
+        case .preset(let n, _): c.presetTracking[n]
+        }
+    }
     var isPreset: Bool { if case .preset = self { true } else { false } }
 }
 
@@ -66,8 +79,8 @@ final class ShotDeckState: ObservableObject {
 
     func go(_ item: DeckItem, camera c: PTZCamera, _ ptz: PTZController) {
         switch item {
-        case .shot(let s): ptz.go(to: s, camera: c.id)
-        case .preset(let n, _): ptz.recall(n, camera: c.id)
+        case .shot(let s): AutoTracker.shared.go(to: s, camera: c.id)
+        case .preset(let n, _): AutoTracker.shared.recall(n, camera: c.id)
         }
         lastUsed[c.id] = item.key
     }
@@ -103,6 +116,7 @@ struct ShotDeck: View {
     @State private var deletingPreset: (camera: UUID, n: Int)?
     @State private var liveMove: (camera: UUID, run: () -> Void)?
     @State private var problem: String?
+    @State private var tracking: TrackingEdit?
     @State private var drag: ShotDrag?
 
     static let gap: CGFloat = 6
@@ -162,6 +176,7 @@ struct ShotDeck: View {
         } message: {
             Text("Everyone watching will see the camera move.")
         }
+        .sheet(item: $tracking) { e in ShotTrackingSheet(edit: e) }
         .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         }
@@ -243,7 +258,7 @@ struct ShotDeck: View {
                                                     : 0...(min(nShots, start + per) - 1 - start)
                             let shotID: UUID? = { if case .shot(let s) = item { s.id } else { nil } }()
                             DeckTile(item: item, letter: ShotDeckState.letters[slot], used: deck.lastUsed[c.id] == item.key,
-                                     live: live, canDrag: run.count > 1,
+                                     live: live, canDrag: run.count > 1, tracking: item.tracking(c),
                                      picture: shotID.flatMap { pictures.image($0) },
                                      taking: shotID.map { pictures.taking.contains($0) } ?? false) {
                                 go(c) { deck.go(item, camera: c, ptz) }
@@ -273,9 +288,11 @@ struct ShotDeck: View {
                 ptz.saveShot("", camera: c.id, kind: s.kind, replacing: s.id) { if !$0 { problem = Self.noReading } }
             }
             Button("Rename…") { newName = s.name; renaming = (c.id, s) }
+            Button("Tracking settings…") { tracking = TrackingEdit(camera: c, item: item) }
             Divider()
             Button("Delete…") { deleting = (c.id, s) }
         case .preset(let n, _):
+            Button("Tracking settings…") { tracking = TrackingEdit(camera: c, item: item) }
             if ptz.canSaveShots(c) { Button("Delete from camera…") { deletingPreset = (c.id, n) } }
         }
     }
@@ -459,6 +476,8 @@ struct DeckTile: View {
     let used: Bool
     let live: Bool
     let canDrag: Bool
+    /// Its own tracking settings, marked on the tile.
+    var tracking: ShotTracking? = nil
     /// The shot's saved picture, taken when it was saved or last updated.
     var picture: NSImage? = nil
     /// Its picture is being taken now.
@@ -508,6 +527,18 @@ struct DeckTile: View {
                     .padding(.horizontal, picture != nil ? 4 : 0).padding(.vertical, picture != nil ? 1 : 0)
                     .background(Capsule().fill(picture != nil ? T.accent : .clear))
                     .padding(picture != nil ? 5 : 7)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // Filled when it starts tracking by itself, faint when it only has settings.
+            if let tracking {
+                Image(systemName: "figure.walk").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(picture != nil ? .white : (used ? T.onAction : T.ink))
+                    .opacity(tracking.start ? 1 : 0.5)
+                    .frame(width: 16, height: 16)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(picture != nil ? Color.black.opacity(0.6) : .clear))
+                    .padding(.leading, 25).padding(.top, 4)
+                    .accessibilityLabel(tracking.start ? "Starts tracking" : "Has tracking settings")
             }
         }
         .overlay(alignment: .bottom) {

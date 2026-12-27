@@ -48,6 +48,12 @@ enum ShotSize: String, CaseIterable, Identifiable {
 
     /// Where the eyes sit, down from the top of the frame (0 to 1).
     var eyeLine: Double { rule.eyeLine ?? 0.3 }
+    /// The same for a shot with its own headroom, in steps from the standard for this size.
+    func eyeLine(headroom steps: Int?) -> Double {
+        guard let steps else { return eyeLine }
+        let v = (standard.eyeLine ?? 0.3) + Double(steps) * HeadroomStepper.step
+        return min(HeadroomStepper.range.upperBound, max(HeadroomStepper.range.lowerBound, v))
+    }
     /// Eyes to shoulders as a share of frame height, the standard for this size.
     var scale: Double { rule.scale ?? 0.2 }
     /// How far off center a person facing or walking one way sits, giving lead room.
@@ -99,7 +105,8 @@ struct TrackedPerson {
 /// body landmarks in each frame with Apple's Vision framework, keeps hold of the one it was
 /// told to follow, works out whether the shot is shoulders up, waist up or full length, and
 /// pans, tilts and (gently) zooms to frame them the way a broadcast operator would (see
-/// ShotSize). Any manual move of that camera (joystick, shot, preset, home) ends tracking at
+/// ShotSize). A camera set to track by itself (PTZCamera.ownTracking) is only told to start and
+/// stop: it picks the person and frames them, and has no session here. Any manual move of that camera (joystick, shot, preset, home) ends tracking at
 /// once. Zooming by hand keeps tracking going and makes that zoom the size to hold.
 final class AutoTracker: ObservableObject {
     static let shared = AutoTracker()
@@ -116,6 +123,10 @@ final class AutoTracker: ObservableObject {
         var holdScale: Double?
         /// What the person asked for; nil means work it out from the shot when tracking starts.
         var asked: ShotSize?
+        /// Headroom steps and follow speed from the shot the camera is on; nil uses the shared ones.
+        var headroom: Int?
+        var speed: Double?
+        var eyeLine: Double { size.eyeLine(headroom: headroom) }
         /// What the picture is right now.
         var seen: ShotSize?
         var pick: CGPoint?
@@ -177,6 +188,16 @@ final class AutoTracker: ObservableObject {
     }
 
     @Published private(set) var sessions: [UUID: Session] = [:]
+    /// Where a camera was last sent, until it's moved some other way.
+    enum Place: Hashable { case shot(UUID), preset(Int) }
+    private var places: [UUID: Place] = [:]
+    /// Cameras on their way to a shot that starts tracking when they get there.
+    @Published private(set) var arriving: Set<UUID> = []
+    private struct Trip { let id = UUID(); let began = Date(); var watch = ArrivalWatch(); var ask = 0 }
+    private var trips: [UUID: Trip] = [:]
+    /// Why tracking didn't start, for the Track button to show.
+    @Published private(set) var problems: [UUID: String] = [:]
+    private var forward: AnyCancellable?
 
     private var feeds: [UUID: AnyCancellable] = [:]
     private var cameras: [UUID: PTZCamera] = [:]
@@ -195,11 +216,122 @@ final class AutoTracker: ObservableObject {
 
     /// Hooks the tracker to the camera controls. Called once at launch.
     func attach() {
-        ptz.onManualMove = { [weak self] id in self?.stop(id) }
+        ptz.onManualMove = { [weak self] id in self?.places[id] = nil; self?.stop(id) }
         ptz.onManualZoom = { [weak self] id in self?.manualZoom(id) }
+        // Views watch the tracker, so cameras tracking by themselves have to show through it.
+        forward = ptz.$trackingThemselves.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    func isTracking(_ id: UUID) -> Bool { sessions[id] != nil }
+    func isTracking(_ id: UUID) -> Bool { sessions[id] != nil || tracksItself(id) }
+
+    /// The camera is following someone with its own tracking, as far as this app knows.
+    func tracksItself(_ id: UUID) -> Bool { ptz.trackingThemselves.contains(id) }
+
+    /// Whether Track can start on this camera: one that tracks by itself has to be answering,
+    /// any other needs a picture to watch.
+    func canTrack(_ c: PTZCamera) -> Bool {
+        c.tracksItself ? ptz.online.contains(c.id) && c.ownTracking?.commands != nil : CameraPicture.of(c) != nil
+    }
+
+    // MARK: Tracking from a shot
+
+    /// The tracking settings of the shot or preset a camera is on, if it has any.
+    func placeSettings(_ id: UUID) -> ShotTracking? {
+        guard let place = places[id], let c = ptz.cameras.first(where: { $0.id == id }) else { return nil }
+        switch place {
+        case .shot(let s): return c.shots.first { $0.id == s }?.tracking
+        case .preset(let n): return c.presetTracking[n]
+        }
+    }
+
+    /// Sends a camera to a saved shot. Every button, key and tool that recalls one comes through
+    /// here, so its tracking settings always apply. An exposure shot leaves the camera, and any
+    /// tracking, where it is.
+    func go(to shot: PTZShot, camera id: UUID) {
+        ptz.go(to: shot, camera: id)
+        if shot.kind == .position { sent(id, to: .shot(shot.id)) }
+    }
+
+    /// Sends a camera to a preset of its own.
+    func recall(_ n: Int, camera id: UUID) {
+        ptz.recall(n, camera: id)
+        if ptz.exposurePresets[id]?.contains(n) != true { sent(id, to: .preset(n)) }
+    }
+
+    /// A camera was just sent to a shot or preset. Its tracking settings hold until the camera
+    /// is moved some other way, and if it says so, tracking starts when the camera gets there.
+    private func sent(_ id: UUID, to place: Place) {
+        places[id] = place
+        cancelTrip(id)
+        guard placeSettings(id)?.start == true else { return }
+        let trip = Trip()
+        trips[id] = trip
+        arriving.insert(id)
+        look(id, trip.id)
+    }
+
+    /// The settings of a shot or preset changed: a camera tracking from it takes them now.
+    func settingsChanged(_ id: UUID, _ place: Place) {
+        guard places[id] == place else { return }
+        let t = placeSettings(id)
+        if t?.start != true { cancelTrip(id) }
+        guard var s = sessions[id] else { return }
+        s.headroom = t?.headroom
+        s.speed = t?.speed
+        sessions[id] = s
+        if let z = t?.size.flatMap(ShotSize.init(rawValue:)) { setSize(id, z) }
+    }
+
+    private func cancelTrip(_ id: UUID) {
+        trips[id] = nil
+        if arriving.contains(id) { arriving.remove(id) }
+    }
+
+    /// Asks where the camera is. No answer within a second counts as it not saying.
+    private func look(_ id: UUID, _ trip: UUID) {
+        guard trips[id]?.id == trip else { return }
+        trips[id]!.ask += 1
+        let n = trips[id]!.ask
+        ptz.readPosition(camera: id) { [weak self] p in self?.saw(id, trip, n, p) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.saw(id, trip, n, nil) }
+    }
+
+    private func saw(_ id: UUID, _ trip: UUID, _ n: Int, _ p: PTZPosition?) {
+        guard var t = trips[id], t.id == trip, t.ask == n else { return }
+        t.ask += 1   // answered: the other of the two is late
+        let answer = t.watch.step(p, at: Date().timeIntervalSince(t.began))
+        trips[id] = t
+        switch answer {
+        case .moving:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.look(id, trip) }
+        case .gaveUp:
+            cancelTrip(id)
+            problems[id] = "Tracking didn't start: the camera never settled on the shot. Press Track."
+        case .arrived:
+            cancelTrip(id)
+            guard let c = ptz.cameras.first(where: { $0.id == id }) else { return }
+            start(c) { [weak self] why in
+                guard let self, let why, !self.isTracking(id) else { return }
+                self.problems[id] = why
+            }
+        }
+    }
+
+    private func startCamera(_ camera: PTZCamera, picking: Bool, done: ((String?) -> Void)?) {
+        guard !picking else {
+            done?("It's set to use the camera's own tracking, which picks the person itself. Start it without a person or a place, or set the camera to Cue Live's tracking in Setup.")
+            return
+        }
+        guard ptz.online.contains(camera.id) else { done?("The camera isn't answering."); return }
+        let id = camera.id
+        guard camera.ownTracking?.commands != nil else { done?("Its tracking commands aren't filled in. Add them in Setup, under Cameras."); return }
+        ptz.setCameraTracking(true, camera: id) { [weak self] r in
+            guard r == .refused else { done?(nil); return }
+            let why = "The camera turned down the command to track. Its model may use a different one: check its make in Setup, under Cameras."
+            self?.problems[id] = why
+            done?(why)
+        }
+    }
 
     /// Start following someone on a camera. `point` (0 to 1, top left) picks the person
     /// nearest it; without one, the person nearest the middle. `size` frames them as that
@@ -208,6 +340,7 @@ final class AutoTracker: ObservableObject {
     /// `person` follows someone labelled in the last stage scan, by name, wherever they are in the shot.
     func start(_ camera: PTZCamera, at point: CGPoint? = nil, size: ShotSize? = nil, person: String? = nil, done: ((String?) -> Void)? = nil) {
         stop(camera.id)
+        if camera.tracksItself { startCamera(camera, picking: point != nil || person != nil, done: done); return }
         guard let picture = CameraPicture.of(camera) else {
             done?("Auto tracking needs the camera's picture: a Canon camera, or an NDI picture set for its switcher input in Setup.")
             return
@@ -225,7 +358,11 @@ final class AutoTracker: ObservableObject {
             s.anchors = s.gallery.count
         }
         s.pick = point
-        s.asked = size
+        // The shot it's on may have its own settings. A size asked for here wins.
+        let own = placeSettings(camera.id)
+        s.asked = size ?? own?.size.flatMap(ShotSize.init(rawValue:))
+        s.headroom = own?.headroom
+        s.speed = own?.speed
         if let a = s.asked { s.size = a }
         sessions[camera.id] = s
         cameras[camera.id] = camera
@@ -252,7 +389,16 @@ final class AutoTracker: ObservableObject {
         sessions[id] = s
     }
 
+    /// Changes a tracking camera's own headroom or speed (one its shot set), for this run.
+    func nudge(_ id: UUID, headroom: Int? = nil, speed: Double? = nil) {
+        if let headroom { sessions[id]?.headroom = headroom }
+        if let speed { sessions[id]?.speed = speed }
+    }
+
     func stop(_ id: UUID) {
+        cancelTrip(id)
+        if problems[id] != nil { problems[id] = nil }
+        if tracksItself(id) { ptz.setCameraTracking(false, camera: id) }
         guard let s = sessions[id] else { return }
         sessions[id] = nil
         feeds[id] = nil
@@ -265,7 +411,12 @@ final class AutoTracker: ObservableObject {
         if sessions.isEmpty { timer?.invalidate(); timer = nil }
     }
 
-    func stopAll() { for id in sessions.keys { stop(id) } }
+    /// Stops every camera this app has tracking. With `sure`, also tells every camera set to
+    /// track by itself to stop, in case its tracking was turned on with its remote or web page.
+    func stopAll(sure: Bool = false) {
+        for id in Set(sessions.keys).union(ptz.trackingThemselves).union(arriving) { stop(id) }
+        if sure { for c in ptz.cameras where c.tracksItself { ptz.setCameraTracking(false, camera: c.id) } }
+    }
 
     /// The volunteer (or Claude) zoomed: stop holding the old size for a moment, then hold the new one.
     private func manualZoom(_ id: UUID) {
@@ -488,8 +639,8 @@ final class AutoTracker: ObservableObject {
         let size = s.size
         if s.asked == nil, now < s.holdLearnUntil, let sc = s.scale { s.holdScale = sc }
 
-        let ey = size.eyeLine - eye.y          // eyes above the line: tilt up
-        let k = config.trackSpeed
+        let ey = s.eyeLine - eye.y          // eyes above the line: tilt up
+        let k = s.speed ?? config.trackSpeed
         let fovX = s.fov, fovY = s.fov * 9 / 16
         let tune = config.trackTuning
         let latency = tune.latency ?? 0.45     // the preview picture (and Vision) run about this far behind

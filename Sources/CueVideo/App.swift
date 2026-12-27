@@ -315,7 +315,7 @@ struct BoothCommands: Commands {
                 if AutoTracker.shared.isTracking(c.id) { AutoTracker.shared.stop(c.id) } else { AutoTracker.shared.start(c) }
             }
             .keyboardShortcut("t")
-            Button("Stop All Tracking") { AutoTracker.shared.stopAll() }.keyboardShortcut(".")
+            Button("Stop All Tracking") { AutoTracker.shared.stopAll(sure: true) }.keyboardShortcut(".")
             Menu("Follow by Name") {
                 ForEach(cast.names, id: \.self) { n in
                     Button(n) { if let c = booth.cameraOnNext { AutoTracker.shared.start(c, person: n) } }

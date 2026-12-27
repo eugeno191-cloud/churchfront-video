@@ -30,6 +30,73 @@ public enum VISCAProtocol: String, Codable, CaseIterable, Identifiable {
     public var canStorePresets: Bool { self != .canonXC }
 }
 
+/// The command that turns a camera's own person tracking on and off. VISCA has no standard one,
+/// so each make has its own, from that make's published command list. `other` takes the bytes
+/// typed in Setup, for any camera not here.
+public enum TrackingMake: String, Codable, CaseIterable {
+    case fomako, fomakoModes, ptzOptics, sony, birdDog, other
+
+    public var label: String {
+        switch self {
+        case .fomako: return "FoMaKo"
+        case .fomakoModes: return "FoMaKo 4K (tracking modes)"
+        case .ptzOptics: return "PTZOptics"
+        case .sony: return "Sony SRG-A"
+        case .birdDog: return "BirdDog X4, X5"
+        case .other: return "Other camera"
+        }
+    }
+
+    /// On and off. Nil for `other`.
+    public var commands: (on: [UInt8], off: [UInt8])? {
+        switch self {
+        // K20NS/K30NS manual, section 5.2: real-time (one person) tracking. Shared by the K20UH
+        // and others.
+        case .fomako: return ([0x81, 0x0A, 0x01, 0x32, 0x00, 0x00, 0x02, 0x00, 0xFF], [0x81, 0x0A, 0x01, 0x32, 0x00, 0x00, 0x03, 0x00, 0xFF])
+        // FoMaKo 4K PTZ manual (12X/20X, with Stage and Intelligent Framing modes): the last
+        // number is the mode, 1 real-time and 0 off. The bytes that mean on above mean off here.
+        case .fomakoModes: return ([0x81, 0x0A, 0x01, 0x32, 0x00, 0x00, 0x02, 0x01, 0xFF], [0x81, 0x0A, 0x01, 0x32, 0x00, 0x00, 0x02, 0x00, 0xFF])
+        // PTZOptics G3 VISCA over IP Commands, 10/27/2023. Zowietek's 4K cameras use it too.
+        case .ptzOptics: return ([0x81, 0x0A, 0x11, 0x54, 0x02, 0xFF], [0x81, 0x0A, 0x11, 0x54, 0x03, 0xFF])
+        // SRG-A40/A12 command list: PTZ Auto Framing start and stop.
+        case .sony: return ([0x81, 0x01, 0x7E, 0x04, 0x3A, 0x01, 0xFF], [0x81, 0x01, 0x7E, 0x04, 0x3A, 0x00, 0xFF])
+        case .birdDog: return ([0x81, 0x0B, 0x07, 0x01, 0x02, 0xFF], [0x81, 0x0B, 0x07, 0x01, 0x03, 0xFF])
+        case .other: return nil
+        }
+    }
+}
+
+/// A camera set to follow people with the tracking built into it, and how it's told to.
+public struct OwnTracking: Codable, Hashable {
+    public var make: TrackingMake
+    /// For `other`: the VISCA commands as its manual writes them, such as "81 0A 11 54 02 FF".
+    public var on: String?
+    public var off: String?
+    public init(make: TrackingMake, on: String? = nil, off: String? = nil) { self.make = make; self.on = on; self.off = off }
+
+    /// The bytes to send, or nil until both commands are filled in properly.
+    public var commands: (on: [UInt8], off: [UInt8])? {
+        if let c = make.commands { return c }
+        guard let a = Self.bytes(on), let b = Self.bytes(off), a != b else { return nil }
+        return (a, b)
+    }
+
+    /// A VISCA command written in hex, with or without spaces: starts 8x, ends FF, FF nowhere
+    /// else, 16 bytes at most. Manuals often write the address as "8x"; that's camera 1, 81.
+    public static func bytes(_ text: String?) -> [UInt8]? {
+        var t = (text ?? "").uppercased().filter { !$0.isWhitespace && $0 != "," }
+        if t.hasPrefix("8X") { t = "81" + t.dropFirst(2) }
+        guard t.count % 2 == 0, (6...32).contains(t.count), t.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        let c = Array(t)
+        let b = stride(from: 0, to: c.count, by: 2).compactMap { UInt8(String(c[$0...$0 + 1]), radix: 16) }
+        guard b[0] & 0xF0 == 0x80, b.firstIndex(of: 0xFF) == b.count - 1 else { return nil }
+        return b
+    }
+}
+
+/// What a camera said when it was told to turn its own tracking on or off.
+public enum CameraTrackingReply { case accepted, refused, silent }
+
 public struct PTZCamera: Codable, Identifiable, Hashable {
     public var id = UUID()
     public var name = "Camera"
@@ -47,9 +114,15 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
     /// The order the camera's own presets are shown in, by preset number. Ones not listed
     /// come after, by number.
     public var presetOrder: [Int] = []
+    /// Set: Track turns on the camera's own tracking. Nil: Cue Live does the following.
+    public var ownTracking: OwnTracking?
+    /// How the camera tracks from its own presets, by preset number (a shot keeps its own).
+    public var presetTracking: [Int: ShotTracking] = [:]
+    /// Whether Track uses the camera's own tracking. Only for VISCA cameras.
+    public var tracksItself: Bool { ownTracking != nil && proto != .canonXC }
     public init() {}
 
-    private enum Keys: String, CodingKey { case id, name, host, port, proto, atemInput, firstPreset, presetNames, shots, presetOrder }
+    private enum Keys: String, CodingKey { case id, name, host, port, proto, atemInput, firstPreset, presetNames, shots, presetOrder, ownTracking, presetTracking }
 
     /// Lenient, so a camera can be written by hand (or by Claude) in the config file:
     /// only `host` is needed, everything else has a sensible default. The port follows
@@ -66,6 +139,8 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
         presetNames = try c.decodeIfPresent([Int: String].self, forKey: .presetNames) ?? [:]
         shots = try c.decodeIfPresent([PTZShot].self, forKey: .shots) ?? []
         presetOrder = try c.decodeIfPresent([Int].self, forKey: .presetOrder) ?? []
+        ownTracking = try c.decodeIfPresent(OwnTracking.self, forKey: .ownTracking)
+        presetTracking = try c.decodeIfPresent([Int: ShotTracking].self, forKey: .presetTracking) ?? [:]
     }
 }
 
@@ -134,6 +209,62 @@ public enum ShotKind: String, Codable, CaseIterable {
     case position, exposure
 }
 
+/// How a camera tracks from one shot or preset. Anything left out follows the settings every
+/// camera shares.
+public struct ShotTracking: Codable, Hashable {
+    /// Start tracking once the camera has got there.
+    public var start = false
+    /// "shoulders", "waist" or "full". Nil works it out from the shot. Cue Live's tracking only,
+    /// like headroom and speed: a camera tracking by itself frames people its own way.
+    public var size: String?
+    /// Headroom, in steps from the standard for the size (more room is positive).
+    public var headroom: Int?
+    /// Follow speed, 0.5 to 4.
+    public var speed: Double?
+    public init(start: Bool = false, size: String? = nil, headroom: Int? = nil, speed: Double? = nil) {
+        self.start = start; self.size = size; self.headroom = headroom; self.speed = speed
+    }
+    /// Nothing set: the same as having no settings of its own.
+    public var isEmpty: Bool { self == ShotTracking() }
+
+    /// Lenient, for a config file written by hand.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decodeIfPresent(Bool.self, forKey: .start) ?? false
+        size = try c.decodeIfPresent(String.self, forKey: .size)
+        headroom = try c.decodeIfPresent(Int.self, forKey: .headroom)
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed).map { min(4, max(0.5, $0)) }
+    }
+}
+
+/// Works out when a camera sent to a shot has got there, from reading where it is a few times a
+/// second: it has held still for a moment.
+public struct ArrivalWatch {
+    public enum Answer { case moving, arrived, gaveUp }
+    /// How long it has to hold still.
+    static let still = 0.6
+    /// Never sooner than this: a camera takes a moment to set off, longer when its own tracking
+    /// has just been turned off.
+    static let soonest = 1.5
+    /// A camera that can't say where it is gets this long.
+    static let blind = 5.0
+    static let limit = 20.0
+    private var anchor: PTZPosition?
+    private var since = 0.0
+    public init() {}
+
+    /// Where the camera is now (nil if it didn't say), `t` seconds after it was sent.
+    public mutating func step(_ p: PTZPosition?, at t: Double) -> Answer {
+        if let p {
+            // Against where it was when it last seemed to stop, so a slow creep still counts as moving.
+            if let a = anchor, abs(a.pan - p.pan) <= 10, abs(a.tilt - p.tilt) <= 10, abs(a.zoom - p.zoom) <= max(2, a.zoom / 100) {
+                if t >= Self.soonest, t - since >= Self.still { return .arrived }
+            } else { anchor = p; since = t }
+        } else if anchor == nil, t >= Self.blind { return .arrived }
+        return t >= Self.limit ? .gaveUp : .moving
+    }
+}
+
 /// A named shot saved in CueVideo's config file, so it can be made and edited from any Mac,
 /// by hand or by Claude, without the camera's admin login. A shot holds either a position
 /// (pan, tilt, zoom) or an exposure (gain, shutter, iris).
@@ -147,12 +278,14 @@ public struct PTZShot: Codable, Hashable, Identifiable {
     public var exposure: PTZExposure?
     /// Made by a stage scan, not by hand. The next scan replaces these; yours are kept.
     public var auto = false
+    /// How the camera tracks from this shot, when it has its own settings.
+    public var tracking: ShotTracking?
     public var position: PTZPosition { PTZPosition(pan: pan, tilt: tilt, zoom: zoom) }
 
     public init(name: String, _ p: PTZPosition) { self.name = name; pan = p.pan; tilt = p.tilt; zoom = p.zoom }
     public init(name: String, exposure e: PTZExposure) { self.name = name; kind = .exposure; exposure = e }
 
-    private enum Keys: String, CodingKey { case id, name, kind, pan, tilt, zoom, exposure, auto }
+    private enum Keys: String, CodingKey { case id, name, kind, pan, tilt, zoom, exposure, auto, tracking }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -163,6 +296,7 @@ public struct PTZShot: Codable, Hashable, Identifiable {
         tilt = try c.decodeIfPresent(Int.self, forKey: .tilt) ?? 0
         zoom = try c.decodeIfPresent(Int.self, forKey: .zoom) ?? 0
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+        tracking = try c.decodeIfPresent(ShotTracking.self, forKey: .tracking)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -173,6 +307,7 @@ public struct PTZShot: Codable, Hashable, Identifiable {
         if auto { try c.encode(true, forKey: .auto) }
         if kind == .position {
             try c.encode(pan, forKey: .pan); try c.encode(tilt, forKey: .tilt); try c.encode(zoom, forKey: .zoom)
+            try c.encodeIfPresent(tracking, forKey: .tracking)
         } else {
             try c.encodeIfPresent(exposure, forKey: .exposure)
         }
@@ -217,9 +352,13 @@ protocol PTZLink: AnyObject {
     func setExposure(_ e: PTZExposure)
     /// Hand gain, shutter and iris back to the camera, where it has one mode for that.
     func autoExposure()
+    /// Send the command that turns the camera's own person tracking on or off. Calls back once
+    /// with what it said.
+    func cameraTracking(_ on: Bool, command: [UInt8], _ done: @escaping (CameraTrackingReply) -> Void)
 }
 
 extension PTZLink {
+    func cameraTracking(_ on: Bool, command: [UInt8], _ done: @escaping (CameraTrackingReply) -> Void) { done(.refused) }
     func readShotPosition(_ done: @escaping (PTZPosition?) -> Void) { readPosition(done) }
 }
 
@@ -307,6 +446,12 @@ final class VISCALink: PTZLink {
     private var reading = CameraExposure()
     private var aeMode = -1
     private var lastExposure: CameraExposure?
+    // The camera's own tracking. Only touched on `queue`.
+    private var trackingAsk = 0
+    private var trackingWaiter: ((CameraTrackingReply) -> Void)?
+    /// Commands waiting for the camera to let go after its tracking is turned off, in order.
+    /// Nil when nothing is being held back.
+    private var held: [(bytes: [UInt8], inquiry: Bool)]?
 
     init(_ camera: PTZCamera, queue: DispatchQueue) {
         self.camera = camera
@@ -356,7 +501,7 @@ final class VISCALink: PTZLink {
         }
     }
 
-    func stop() { conn?.cancel(); conn = nil; online = false }
+    func stop() { conn?.cancel(); conn = nil; online = false; answerTracking(.silent) }
 
     private func receive(_ c: NWConnection) {
         let handler: (Data?, NWConnection.ContentContext?, Bool, NWError?) -> Void = { [weak self] data, _, done, err in
@@ -386,6 +531,7 @@ final class VISCALink: PTZLink {
     }
 
     func send(_ visca: [UInt8], inquiry: Bool = false) {
+        if held != nil { held?.append((visca, inquiry)); return }
         guard let conn else { return }
         if camera.proto == .rawTCP {
             conn.send(content: Data(visca), completion: .contentProcessed { [weak self, weak conn] err in
@@ -418,6 +564,36 @@ final class VISCALink: PTZLink {
         let p = UInt8(min(7, max(0, Int((abs(v) * 7).rounded()))))
         if v == 0 { send([0x81, 0x01, 0x04, 0x07, 0x00, 0xFF]) }
         else { send([0x81, 0x01, 0x04, 0x07, (v > 0 ? 0x20 : 0x30) | p, 0xFF]) }
+    }
+
+    /// How long moves wait after tracking is turned off. The camera ignores pan and tilt while
+    /// it tracks, so a move sent on the heels of "off" could be lost.
+    static let letGo = 0.3
+
+    func cameraTracking(_ on: Bool, command: [UInt8], _ done: @escaping (CameraTrackingReply) -> Void) {
+        answerTracking(.silent)   // an older ask is out of date
+        guard conn != nil else { done(.silent); return }
+        trackingAsk &+= 1
+        let n = trackingAsk
+        trackingWaiter = done
+        send(command)
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.trackingAsk == n else { return }
+            self.answerTracking(.silent)
+        }
+        guard !on, held == nil else { return }
+        held = []
+        queue.asyncAfter(deadline: .now() + Self.letGo) { [weak self] in
+            guard let self, let waiting = self.held else { return }
+            self.held = nil
+            for w in waiting { self.send(w.bytes, inquiry: w.inquiry) }
+        }
+    }
+
+    private func answerTracking(_ r: CameraTrackingReply) {
+        guard let done = trackingWaiter else { return }
+        trackingWaiter = nil
+        done(r)
     }
 
     func autoFocus(_ on: Bool) { send([0x81, 0x01, 0x04, 0x38, on ? 0x02 : 0x03, 0xFF]) }
@@ -473,6 +649,11 @@ final class VISCALink: PTZLink {
         while let end = rx.firstIndex(of: 0xFF) {
             let m = Array(rx[...end])
             rx.removeSubrange(...end)
+            // While waiting to hear about tracking: 6x is a refusal, 4x or a bare 5x is a yes.
+            if trackingWaiter != nil, m.count >= 3 {
+                if m[1] & 0xF0 == 0x60 { answerTracking(.refused); continue }
+                if m.count == 3, m[1] & 0xF0 == 0x40 || m[1] & 0xF0 == 0x50 { answerTracking(.accepted); continue }
+            }
             guard m.count >= 3, m[1] == 0x50 || m[1] == 0x60, !pending.isEmpty else { continue }
             // A refusal: of the oldest inquiry, as far as anyone can tell.
             guard m[1] == 0x50 else { pending.removeFirst(); continue }
@@ -965,6 +1146,9 @@ public final class PTZController: ObservableObject {
     /// Cameras this app currently holds control of. A camera can be answering but not in
     /// here when another controller (such as its web page) has it.
     @Published public private(set) var controlled: Set<UUID> = []
+    /// Cameras whose own tracking this app has turned on. This is what was last asked for: the
+    /// camera has no way to say whether it's tracking.
+    @Published public private(set) var trackingThemselves: Set<UUID> = []
 
     private let queue = DispatchQueue(label: "cuevideo.ptz")
     private var links: [UUID: PTZLink] = [:]
@@ -1040,7 +1224,30 @@ public final class PTZController: ObservableObject {
 
     private func manual(_ camera: UUID?) {
         guard let id = camera ?? selected else { return }
-        if Thread.isMainThread { onManualMove?(id) } else { DispatchQueue.main.async { self.onManualMove?(id) } }
+        if Thread.isMainThread {
+            // Off goes out ahead of the move: a camera that is tracking ignores pan and tilt.
+            if trackingThemselves.contains(id) { setCameraTracking(false, camera: id) }
+            onManualMove?(id)
+        } else { DispatchQueue.main.async { self.manual(id) } }
+    }
+
+    /// Turns a camera's own tracking on or off. Calls back on main with what the camera said;
+    /// a camera that refuses isn't counted as tracking. Main thread only.
+    public func setCameraTracking(_ on: Bool, camera id: UUID, done: ((CameraTrackingReply) -> Void)? = nil) {
+        guard let c = cameras.first(where: { $0.id == id })?.ownTracking?.commands else {
+            trackingThemselves.remove(id)
+            done?(.refused)
+            return
+        }
+        if on { trackingThemselves.insert(id) } else { trackingThemselves.remove(id) }
+        with(id) { l in
+            l.cameraTracking(on, command: on ? c.on : c.off) { r in
+                DispatchQueue.main.async {
+                    if on, r == .refused { self.trackingThemselves.remove(id) }
+                    done?(r)
+                }
+            }
+        }
     }
 
     /// Zoom for auto tracking, -1 to 1, without counting as a manual zoom.
@@ -1206,7 +1413,15 @@ public final class PTZController: ObservableObject {
     public func deleteCameraPreset(_ n: Int, camera id: UUID, done: @escaping (String?) -> Void) {
         queue.async {
             guard let l = self.links[id] else { DispatchQueue.main.async { done("That camera isn't set up.") }; return }
-            l.deletePreset(n) { why in DispatchQueue.main.async { done(why) } }
+            l.deletePreset(n) { why in
+                DispatchQueue.main.async {
+                    // Its tracking settings go with it, so the next preset saved there starts clean.
+                    if why == nil, let i = self.cameras.firstIndex(where: { $0.id == id }), self.cameras[i].presetTracking[n] != nil {
+                        self.cameras[i].presetTracking[n] = nil
+                    }
+                    done(why)
+                }
+            }
         }
     }
 

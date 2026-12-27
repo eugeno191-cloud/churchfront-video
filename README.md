@@ -143,6 +143,34 @@ The Close / Waist / Full buttons under Track reframe the shot. Zooming by hand k
 
 The preview runs slightly behind real time, so tracking suits someone walking the stage, not running. Follow speed (0.5 to 2), tilt on/off and zoom-to-hold-size are in Setup and the config file (`trackSpeed`, `trackTilt`, `trackZoom`). The framing numbers live in `ShotSize` in `Tracker.swift`. Claude can use `start_tracking`, `set_tracking_shot` and `stop_tracking`.
 
+### The camera's own tracking
+
+A camera with tracking built in can do the following itself. In Setup, under Cameras, change **Cue Live tracks** to the camera's make. Track then turns the camera's tracking on and off over VISCA, and this Mac doesn't analyze the picture. Any other camera can stay on Cue Live's tracking, which only needs the camera's picture (a Canon's own, or NDI) and control.
+
+| Choice in Setup | `make` | Commands from |
+|---|---|---|
+| FoMaKo | `fomako` | K20NS/K30NS manual, section 5.2; the K20UH and others share it |
+| FoMaKo 4K (tracking modes) | `fomakoModes` | The 4K 12X/20X manual that lists Stage and Intelligent Framing modes |
+| PTZOptics | `ptzOptics` | PTZOptics G3 VISCA commands; Zowietek's 4K cameras share it |
+| Sony SRG-A | `sony` | SRG-A40/A12 command list (PTZ Auto Framing) |
+| BirdDog X4, X5 | `birdDog` | BirdDog's VISCA over IP pages |
+| Other camera | `other` | You type the on and off commands from the camera's manual |
+
+In the config file it's `"ownTracking": { "make": "fomako" }` on the camera, or `{ "make": "other", "on": "81 0A 11 54 02 FF", "off": "81 0A 11 54 03 FF" }`. The makes don't share a standard: the two FoMaKo choices use the same bytes to mean opposite things, so match the manual and try it before a service.
+
+- The camera picks who to follow and how to frame them. Clicking a person, Follow by name, Close / Waist / Full, speed and headroom don't apply. Head position, auto zoom, auto tilt and what it does after losing someone are set on the camera's own web page.
+- The camera ignores pan and tilt while it tracks, so the joystick, a shot, a preset or Home turns its tracking off first and the move follows 0.3 seconds later.
+- The camera can't say whether it's tracking, so Cue Live shows what it last asked for. If tracking was turned on with the remote or the web page, **Stop All Tracking** (⌘.) turns it off.
+
+### Tracking settings on a shot
+
+Right-click a shot or a preset in the shot grid and choose **Tracking settings…** to give it its own:
+
+- **Start tracking when the camera gets there:** one press on the shot moves the camera, waits for it to hold still, then starts tracking. This works with Cue Live's tracking and with a camera's own. Moving the joystick or choosing another shot on the way cancels it.
+- **Framing, headroom and speed:** used while the camera is on that shot. Anything not set follows the shared settings. These only apply to Cue Live's tracking; a camera using its own frames people itself.
+
+A walking figure marks tiles with settings of their own: solid when the shot starts tracking, faint when it doesn't. The speed and headroom steppers under Track change the shot's values until tracking stops, without saving them. In the config file it's `"tracking": { "start": true, "size": "waist", "headroom": 1, "speed": 0.75 }` on a shot, and `presetTracking` (by preset number) on the camera. Claude can use `set_shot_tracking`.
+
 ### Telling people apart
 
 Tracking keeps to one person by what they look like (clothes, build and colouring, worked out on this Mac with Apple's Vision framework), as well as by where they were. When two people cross it stays with the one it was following. After losing sight it waits for that person and does not pick up whoever is nearest; the badge says "Lost them, looking" until they're back, and clicking a person on the picture follows them instead. It is not face recognition and stores nothing between runs. People dressed alike are harder to tell apart: then it carries on by position while they're in sight.

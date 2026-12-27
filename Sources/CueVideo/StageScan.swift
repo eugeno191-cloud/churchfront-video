@@ -267,6 +267,7 @@ final class StageScan: ObservableObject {
         for cam in Set(people.map(\.camera)) {
             guard let ci = ptz.cameras.firstIndex(where: { $0.id == cam }) else { continue }
             var shots = ptz.cameras[ci].shots.filter { !$0.auto }
+            let old = ptz.cameras[ci].shots.filter(\.auto)
             var names = Set<String>()
             for p in people where p.camera == cam {
                 let name = p.label.trimmingCharacters(in: .whitespaces)
@@ -282,6 +283,8 @@ final class StageScan: ObservableObject {
                 }
                 var shot = PTZShot(name: name, p.shot)
                 shot.auto = true
+                // Someone scanned again keeps the tracking settings their last shot had.
+                shot.tracking = old.first { $0.name.lowercased() == name.lowercased() }?.tracking
                 shots.append(shot)
                 saved += 1
             }

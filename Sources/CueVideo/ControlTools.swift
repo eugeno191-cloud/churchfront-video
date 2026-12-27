@@ -75,7 +75,7 @@ enum ControlTools {
         tool("run_route_button", "Press one of the volunteer routing buttons, by label.", ["button": str("The button's label.")], required: ["button"]),
         tool("find_devices", "Find the switcher and cameras on this Mac's network, for first-time setup: ATEM switchers (they answer on UDP 9910), Canon PTZ cameras (their HTTP control page), and everything announcing itself over Bonjour (NDI sources, which include most PTZOptics and BirdDog cameras, Blackmagic devices, device web pages), each with its IP address. Takes about 4 seconds and changes nothing. Then confirm with the person which is which and save it with update_config (atemHost, cameras with name, host, proto and atemInput)."),
         tool("list_ndi_sources", "The NDI sources on the network now, by their exact names, for the ndi field of a volunteer source (a picture for its tile and the Next and Live monitors, such as Churchfront Screens' graphics) or of a key button (a picture with alpha laid over Next and Live when that key is on them, such as Churchfront Screens' lower thirds). Set them with update_config."),
-        tool("start_tracking", "Auto tracking: make a camera follow a person, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their switcher input). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
+        tool("start_tracking", "Auto tracking: make a camera follow a person. A camera with ownTracking set (update_config, cameras: {make: fomako, fomakoModes, ptzOptics, sony, birdDog or other; other also needs on and off, the VISCA commands in hex from its manual}) uses its own built-in tracking: it picks and frames the person itself, so shot, x, y and person don't apply, and it can't report whether it has someone. Otherwise Cue Live does it, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their switcher input). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
              ["camera": camera, "shot": choice("Follow shot size.", ["shoulders", "waist", "full"]), "x": num("0 (left) to 1 (right) across the picture."), "y": num("0 (top) to 1 (bottom) down the picture."), "person": str("A name given in the last stage scan (get_status lists them)."), "allow_live": allowLive]),
         tool("scan_stage", "Stage scan, for before a service with everyone in place: each Canon camera that isn't on Live, tracking or out of Cue Live's control goes to a wide shot (its shot named Stage or Wide, else where it points now zoomed all the way out), Cue Live finds the people in it and works out the shot that frames each one from that camera, and the camera goes back. Returns every person each camera saw, with a number, a small picture, the proposed shot, and a letter: the same letter is a guess (by their look) at the same person on another camera. Nothing is saved until label_stage_scan. This moves cameras, so confirm with the person first.",
              ["cameras": ["type": "array", "items": ["type": ["string", "integer"]], "description": "Cameras to scan. Leave out for all."],
@@ -111,6 +111,12 @@ enum ControlTools {
         tool("save_shot", "Save the camera as it is now as a Cue Live shot: its position (pan, tilt, zoom, the default) or its exposure (gain, shutter, iris).",
              ["camera": camera, "name": str("A short name, such as Pulpit."), "kind": choice("What to save. Default position.", ["position", "exposure"]),
               "replace": bool("true to overwrite an existing shot with this name instead of adding another.")], required: ["name"]),
+        tool("set_shot_tracking", "Give a position shot, or a preset stored on the camera, its own tracking settings. They apply while the camera is on that shot, and end when it's moved another way. start works with either kind of tracking; size, headroom and speed only with Cue Live's, not a camera's own (ownTracking). Settings left out stay as they are; reset true clears them all first.",
+             ["camera": camera, "shot": str("The shot's name."), "preset": any("Or a camera preset, by number or name."),
+              "start": bool("Start tracking by itself once the camera has got there and stopped."),
+              "size": choice("Follow shot size. auto works it out from the shot.", ["auto", "shoulders", "waist", "full"]),
+              "headroom": int("Steps from the standard for the size: positive is more room above the head."),
+              "speed": num("Follow speed, 0.5 to 4."), "reset": bool("Clear the settings first.")]),
         tool("rename_shot", "Rename a Cue Live shot.", ["camera": camera, "shot": str("Current name."), "new_name": str("New name.")], required: ["shot", "new_name"]),
         tool("delete_shot", "Delete a Cue Live shot (from the config file, not the camera).", ["camera": camera, "shot": str("The shot's name.")], required: ["shot"]),
         tool("recall_camera_preset", "Recall a preset stored on the camera itself.",
@@ -291,6 +297,13 @@ enum ControlTools {
             let pt: CGPoint? = (a["x"] == nil && a["y"] == nil) ? nil : CGPoint(x: dbl(a["x"] ?? 0.5), y: dbl(a["y"] ?? 0.5))
             let size = (a["shot"] as? String).flatMap(ShotSize.init(rawValue:))
             let person = (a["person"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            if c.tracksItself {
+                if size != nil { throw fail("\(c.name) uses its own tracking, which frames people itself. Leave out shot, or take ownTracking off the camera.") }
+                AutoTracker.shared.start(c, at: pt, person: person) { why in
+                    done(why == nil ? ok("\(c.name)'s own tracking is on. The camera picks who to follow and can't report whether it has someone.") : ["error": "\(c.name): \(why!)"])
+                }
+                return
+            }
             AutoTracker.shared.start(c, at: pt, size: size, person: person) { why in
                 let t = AutoTracker.shared.sessions[c.id]
                 let z = t?.size.name.lowercased() ?? ""
@@ -369,9 +382,10 @@ enum ControlTools {
             let c = try cam(a, changing: true)
             guard let z = (a["shot"] as? String).flatMap(ShotSize.init(rawValue:)) else { throw fail("shot is shoulders, waist or full.") }
             guard AutoTracker.shared.isTracking(c.id) else { throw fail("\(c.name) isn't tracking. Use start_tracking.") }
+            guard !AutoTracker.shared.tracksItself(c.id) else { throw fail("\(c.name) is using its own tracking, which frames people itself.") }
             AutoTracker.shared.setSize(c.id, z); done(ok("\(c.name) framing \(z.name.lowercased())"))
         case "stop_tracking":
-            if a["all"] as? Bool == true { AutoTracker.shared.stopAll(); done(ok("Stopped tracking on every camera")); return }
+            if a["all"] as? Bool == true { AutoTracker.shared.stopAll(sure: true); done(ok("Stopped tracking on every camera")); return }
             let c = try cam(a, changing: false)
             AutoTracker.shared.stop(c.id); done(ok("\(c.name) stopped tracking"))
         case "camera_home":
@@ -430,7 +444,8 @@ enum ControlTools {
                     ["source": expo(x), "changed": changed, "skipped": skipped]))
         case "recall_shot":
             let c = try cam(a, changing: true), sh = try shot(c, a["shot"])
-            ptz.go(to: sh, camera: c.id); done(ok("\(c.name): \(sh.name)"))
+            AutoTracker.shared.go(to: sh, camera: c.id)
+            done(ok("\(c.name): \(sh.name)" + (sh.kind == .position && sh.tracking?.start == true ? ". Tracking starts when it gets there." : "")))
         case "save_shot":
             let c = try cam(a, changing: false)
             let name = (a["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
@@ -453,7 +468,26 @@ enum ControlTools {
             done(ok("Deleted \(sh.name) from \(c.name)"))
         case "recall_camera_preset":
             let c = try cam(a, changing: true), n = try preset(c, a["preset"])
-            ptz.recall(n, camera: c.id); done(ok("\(c.name): preset \(n) \(ptz.presetNames(c)[n] ?? "")"))
+            AutoTracker.shared.recall(n, camera: c.id)
+            done(ok("\(c.name): preset \(n) \(ptz.presetNames(c)[n] ?? "")" + (c.presetTracking[n]?.start == true ? ". Tracking starts when it gets there." : "")))
+        case "set_shot_tracking":
+            let c = try cam(a, changing: false)
+            guard (a["shot"] == nil) != (a["preset"] == nil) else { throw fail("Give shot or preset, one of them.") }
+            let sh = a["shot"] == nil ? nil : try shot(c, a["shot"])
+            if let sh, sh.kind != .position { throw fail("\(sh.name) is an exposure shot. Tracking settings go on position shots.") }
+            let n = sh == nil ? try preset(c, a["preset"]) : 0
+            let speed = (a["speed"] as? NSNumber)?.doubleValue
+            if let speed, !(0.5...4).contains(speed) { throw fail("speed is 0.5 to 4.") }
+            if let z = a["size"] as? String, z != "auto", ShotSize(rawValue: z) == nil { throw fail("size is shoulders, waist, full or auto.") }
+            let had = sh == nil ? c.presetTracking[n] : sh?.tracking
+            var t = a["reset"] as? Bool == true ? ShotTracking() : had ?? ShotTracking()
+            if let v = a["start"] as? Bool { t.start = v }
+            if let z = a["size"] as? String { t.size = z == "auto" ? nil : z }
+            if let v = intValue(a["headroom"]) { t.headroom = v }
+            if let speed { t.speed = speed }
+            let place: AutoTracker.Place = sh.map { .shot($0.id) } ?? .preset(n)
+            ShotTrackingSheet.save(t, camera: c.id, place)
+            done(ok("Tracking settings saved for \(sh?.name ?? ptz.presetNames(c)[n] ?? "preset \(n)") on \(c.name)", ["tracking": trackingReport(t)]))
         case "delete_camera_preset":
             let c = try cam(a, changing: false), n = try preset(c, a["preset"])
             let label = ptz.presetNames(c)[n] ?? "preset \(n)"
@@ -587,6 +621,13 @@ enum ControlTools {
         let q = (v as? String ?? "").lowercased()
         if let hit = names.first(where: { $0.value.lowercased() == q }) { return hit.key }
         throw fail("\(c.name) has no preset called \(v ?? ""). Presets: \(names.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")).")
+    }
+
+    private static func trackingReport(_ t: ShotTracking) -> [String: Any] {
+        var d: [String: Any] = ["start": t.start, "size": t.size ?? "auto"]
+        if let h = t.headroom { d["headroom"] = h }
+        if let s = t.speed { d["speed"] = s }
+        return d
     }
 
     private static func editShots(_ c: PTZCamera, _ f: (inout [PTZShot]) -> Void) throws {
@@ -744,11 +785,17 @@ enum ControlTools {
         let cams = ptz.cameras.map { c -> [String: Any] in
             let x = ptz.exposure[c.id]
             let presets = ptz.presetNames(c).sorted { $0.key < $1.key }.map { n, name -> [String: Any] in
-                ["number": n, "name": name, "kind": (ptz.exposurePresets[c.id]?.contains(n) ?? false) ? "exposure" : "position"]
+                var d: [String: Any] = ["number": n, "name": name, "kind": (ptz.exposurePresets[c.id]?.contains(n) ?? false) ? "exposure" : "position"]
+                if let t = c.presetTracking[n] { d["tracking"] = trackingReport(t) }
+                return d
             }
             let shots = c.shots.map { sh -> [String: Any] in
-                sh.kind == .position ? ["name": sh.name, "kind": "position", "pan": sh.pan, "tilt": sh.tilt, "zoom": sh.zoom]
-                                     : ["name": sh.name, "kind": "exposure"].merging(expo(sh.exposure ?? PTZExposure())) { a, _ in a }
+                guard sh.kind == .position else {
+                    return ["name": sh.name, "kind": "exposure"].merging(expo(sh.exposure ?? PTZExposure())) { a, _ in a }
+                }
+                var d: [String: Any] = ["name": sh.name, "kind": "position", "pan": sh.pan, "tilt": sh.tilt, "zoom": sh.zoom]
+                if let t = sh.tracking { d["tracking"] = trackingReport(t) }
+                return d
             }
             var d: [String: Any] = [
                 "name": c.name, "host": c.host, "protocol": c.proto.rawValue, "atem_input": c.atemInput.map { $0 as Any } ?? NSNull(),
@@ -758,7 +805,8 @@ enum ControlTools {
                 "shots": shots, "camera_presets": presets,
                 "tracking": AutoTracker.shared.sessions[c.id].map { t -> Any in
                     ["state": t.phase.rawValue, "framing": t.size.rawValue, "picture_is": t.seen?.rawValue ?? "unknown", "person": t.person ?? ""]
-                } ?? false,
+                } ?? (AutoTracker.shared.tracksItself(c.id) ? ["state": "camera's own tracking is on"] : false),
+                "tracking_by": c.tracksItself ? "camera" : "app",
             ]
             if let x {
                 d["exposure"] = expo(x.value, level: x.gainIsLevel).merging([
