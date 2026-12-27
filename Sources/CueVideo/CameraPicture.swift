@@ -136,6 +136,11 @@ private struct TrackedPicture: View {
                         .position(x: r.midX, y: r.midY)
                         .animation(.linear(duration: 0.1), value: t)
                 }
+                // A camera tracking by itself doesn't say where the person is: mark the click.
+                if let p = tracker.pointed[camera.id]?.at {
+                    Circle().stroke(T.accent, lineWidth: 3).frame(width: 44, height: 44)
+                        .position(x: box.minX + p.x * box.width, y: box.minY + p.y * box.height)
+                }
                 if !live {
                     VStack(spacing: T.s1) {
                         ProgressView().controlSize(.small)

@@ -197,6 +197,9 @@ final class AutoTracker: ObservableObject {
     private var trips: [UUID: Trip] = [:]
     /// Why tracking didn't start, for the Track button to show.
     @Published private(set) var problems: [UUID: String] = [:]
+    /// Where a camera was just told to look for someone (0 to 1, top left), for a moment.
+    struct Pointed: Equatable { let id = UUID(); let at: CGPoint; let when = Date() }
+    @Published private(set) var pointed: [UUID: Pointed] = [:]
     private var forward: AnyCancellable?
 
     private var feeds: [UUID: AnyCancellable] = [:]
@@ -219,10 +222,23 @@ final class AutoTracker: ObservableObject {
         ptz.onManualMove = { [weak self] id in self?.places[id] = nil; self?.stop(id) }
         ptz.onManualZoom = { [weak self] id in self?.manualZoom(id) }
         // Views watch the tracker, so cameras tracking by themselves have to show through it.
-        forward = ptz.$trackingThemselves.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        forward = Publishers.Merge3(ptz.$trackingThemselves.dropFirst().map { _ in },
+                                    ptz.$trackingSettings.dropFirst().map { _ in },
+                                    ptz.$trackingTrouble.dropFirst().map { _ in })
+            .sink { [weak self] in self?.objectWillChange.send() }
     }
 
     func isTracking(_ id: UUID) -> Bool { sessions[id] != nil || tracksItself(id) }
+
+    /// A camera that tracks by itself and can be told who to follow.
+    func canPoint(_ c: PTZCamera) -> Bool { c.tracksItself && ptz.trackingSettings[c.id] != nil }
+
+    /// The settings of a camera's own tracking, if it says them.
+    func cameraSettings(_ id: UUID) -> CameraTrackingSettings? { ptz.trackingSettings[id] }
+    func set(_ s: TrackingSetting, to v: Int, camera: UUID) { ptz.setTracking(s, to: v, camera: camera) }
+
+    /// Why tracking on this camera isn't what was asked for.
+    func problem(_ id: UUID) -> String? { problems[id] ?? ptz.trackingTrouble[id] }
 
     /// The camera is following someone with its own tracking, as far as this app knows.
     func tracksItself(_ id: UUID) -> Bool { ptz.trackingThemselves.contains(id) }
@@ -317,6 +333,22 @@ final class AutoTracker: ObservableObject {
         }
     }
 
+    /// Has a camera's own tracking follow the person at a point. It carries on from whoever it
+    /// was following, so tracking isn't turned off in between.
+    private func point(_ camera: PTZCamera, to p: CGPoint, done: ((String?) -> Void)?) {
+        let id = camera.id
+        // The second half of a double click asks for the same thing.
+        if let last = pointed[id], Date().timeIntervalSince(last.when) < 0.5 { done?(nil); return }
+        cancelTrip(id)
+        if problems[id] != nil { problems[id] = nil }
+        let mark = Pointed(at: p)
+        pointed[id] = mark
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            if self?.pointed[id] == mark { self?.pointed[id] = nil }
+        }
+        ptz.followPerson(at: p, camera: id, done: done)
+    }
+
     private func startCamera(_ camera: PTZCamera, picking: Bool, done: ((String?) -> Void)?) {
         guard !picking else {
             done?("It's set to use the camera's own tracking, which picks the person itself. Start it without a person or a place, or set the camera to Cue Live's tracking in Setup.")
@@ -325,6 +357,7 @@ final class AutoTracker: ObservableObject {
         guard ptz.online.contains(camera.id) else { done?("The camera isn't answering."); return }
         let id = camera.id
         guard camera.ownTracking?.commands != nil else { done?("Its tracking commands aren't filled in. Add them in Setup, under Cameras."); return }
+        ptz.letCameraPick(id)
         ptz.setCameraTracking(true, camera: id) { [weak self] r in
             guard r == .refused else { done?(nil); return }
             let why = "The camera turned down the command to track. Its model may use a different one: check its make in Setup, under Cameras."
@@ -339,6 +372,7 @@ final class AutoTracker: ObservableObject {
     /// once someone is found, or the reason no one was.
     /// `person` follows someone labelled in the last stage scan, by name, wherever they are in the shot.
     func start(_ camera: PTZCamera, at point: CGPoint? = nil, size: ShotSize? = nil, person: String? = nil, done: ((String?) -> Void)? = nil) {
+        if let point, person == nil, canPoint(camera) { self.point(camera, to: point, done: done); return }
         stop(camera.id)
         if camera.tracksItself { startCamera(camera, picking: point != nil || person != nil, done: done); return }
         guard let picture = CameraPicture.of(camera) else {
