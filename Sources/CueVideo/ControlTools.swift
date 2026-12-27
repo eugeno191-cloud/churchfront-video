@@ -289,7 +289,7 @@ enum ControlTools {
             let ndi = NDIMonitor.shared
             ndi.scan()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                guard ndi.hasRuntime else { done(["error": "NDI isn't installed on this Mac. Install NDI Tools."]); return }
+                guard ndi.hasRuntime else { done(["error": "NDI isn't installed on this Mac. Its installer for this version of macOS: \(NDIDownload.url().absoluteString)"]); return }
                 done(["sources": ndi.sources])
             }
         case "start_tracking":

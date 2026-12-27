@@ -1134,7 +1134,8 @@ struct NDIPicker: View {
             Button(none) { set(nil) }
             Divider()
             if !ndi.hasRuntime {
-                Text("NDI isn't installed on this Mac (install NDI Tools)")
+                Text("NDI isn't installed on this Mac")
+                Button("Download NDI for this Mac") { NDIDownload.open() }
             } else if ndi.sources.isEmpty {
                 Text("No NDI sources found yet")
             }

@@ -73,7 +73,8 @@ Cue Live asks GitHub for the newest version when it opens and every six hours, a
 **Update ready** in the top bar when there's one. It never installs anything by itself. Cue Live >
 Check for Updates asks right away. To publish one: raise the version in `build.sh`, run
 `./build.sh share`, upload the zip to the `cue-live` release in cueline-downloads, and only then
-change the release's name to the new version (the app reads the version from that name).
+change the release's name to the new version (the app reads the version from that name). Macs on
+macOS 12 and 13 look at the `cue-live-macos12` release instead, and its `Cue-Live-mac-macOS12.zip`.
 
 ## Claude (MCP)
 
@@ -127,7 +128,7 @@ In the config file, this is `mixNames`, `screens` and `routes`. Claude can use `
 
 Tiles and the Next and Live monitors can show any NDI source, typically a Churchfront Screens screen with an NDI output added. In Setup, under Volunteer source row, pick the NDI picture for a non-camera source such as Graphics. Under Key buttons, pick an NDI source with alpha (such as Churchfront Screens' lower thirds sent with alpha). It is laid over the Next and Live pictures when the key is on them: on Live when it's on air, and on Next when it will be on air after the next Cut or Fade (a tied DSK or a key selected in the next transition).
 
-Previews use NDI's low-bandwidth preview stream, so they cost little network or processor time. They need the NDI runtime on this Mac (NDI Tools). In the config file, it's the `ndi` field on a source or key, with the exact name from Setup or Claude's `list_ndi_sources`. The preview shows what Churchfront Screens is drawing, not the switcher's actual output.
+Previews use NDI's low-bandwidth preview stream, so they cost little network or processor time. They need the NDI runtime on this Mac. Without it, **Get NDI** shows in the top bar and downloads NDI's installer for this version of macOS (macOS 12 needs an older one, 6.1.1). In the config file, it's the `ndi` field on a source or key, with the exact name from Setup or Claude's `list_ndi_sources`. The preview shows what Churchfront Screens is drawing, not the switcher's actual output.
 
 ## Auto tracking
 

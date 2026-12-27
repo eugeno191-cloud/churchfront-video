@@ -50,11 +50,13 @@ struct TopBar: View {
     @EnvironmentObject var ptz: PTZController
     @ObservedObject var zowie = ZowietekLink.shared
     @ObservedObject var updates = Updates.shared
+    @ObservedObject var ndi = NDIMonitor.shared
+    @EnvironmentObject var store: ConfigStore
     @State private var width: CGFloat = 0
 
     /// Room for the whole wordmark. A narrow window, or one with a warning or a notice to show, gets just the icon.
     private var showsName: Bool {
-        let busy = atem.link != .online || updates.notice != nil || atem.state.ftbBlack[booth.me] ?? false
+        let busy = atem.link != .online || updates.notice != nil || NDINotice.needed(store.config, ndi) || atem.state.ftbBlack[booth.me] ?? false
             || ptz.cameras.contains { !$0.host.isEmpty && !(ptz.online.contains($0.id) && ptz.hasControl($0)) }
         return width >= (busy ? 1800 : 1360)
     }
@@ -68,6 +70,7 @@ struct TopBar: View {
             PageTabs()
             LinkPill()
             UpdateNotice()
+            NDINotice()
             let down = ptz.cameras.filter { !$0.host.isEmpty && !ptz.online.contains($0.id) }
             let waiting = ptz.cameras.filter { ptz.online.contains($0.id) && !ptz.hasControl($0) }
             let problem = (down.isEmpty ? [] : ["\(down.map(\.name).joined(separator: ", ")) not answering"])
