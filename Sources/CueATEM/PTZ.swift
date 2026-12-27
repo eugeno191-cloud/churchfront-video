@@ -116,11 +116,13 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
     public var presetOrder: [Int] = []
     /// Set: Track turns on the camera's own tracking. Nil: Cue Live does the following.
     public var ownTracking: OwnTracking?
+    /// How the camera tracks from its own presets, by preset number (a shot keeps its own).
+    public var presetTracking: [Int: ShotTracking] = [:]
     /// Whether Track uses the camera's own tracking. Only for VISCA cameras.
     public var tracksItself: Bool { ownTracking != nil && proto != .canonXC }
     public init() {}
 
-    private enum Keys: String, CodingKey { case id, name, host, port, proto, atemInput, firstPreset, presetNames, shots, presetOrder, ownTracking }
+    private enum Keys: String, CodingKey { case id, name, host, port, proto, atemInput, firstPreset, presetNames, shots, presetOrder, ownTracking, presetTracking }
 
     /// Lenient, so a camera can be written by hand (or by Claude) in the config file:
     /// only `host` is needed, everything else has a sensible default. The port follows
@@ -138,6 +140,7 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
         shots = try c.decodeIfPresent([PTZShot].self, forKey: .shots) ?? []
         presetOrder = try c.decodeIfPresent([Int].self, forKey: .presetOrder) ?? []
         ownTracking = try c.decodeIfPresent(OwnTracking.self, forKey: .ownTracking)
+        presetTracking = try c.decodeIfPresent([Int: ShotTracking].self, forKey: .presetTracking) ?? [:]
     }
 }
 
@@ -206,6 +209,62 @@ public enum ShotKind: String, Codable, CaseIterable {
     case position, exposure
 }
 
+/// How a camera tracks from one shot or preset. Anything left out follows the settings every
+/// camera shares.
+public struct ShotTracking: Codable, Hashable {
+    /// Start tracking once the camera has got there.
+    public var start = false
+    /// "shoulders", "waist" or "full". Nil works it out from the shot. Cue Live's tracking only,
+    /// like headroom and speed: a camera tracking by itself frames people its own way.
+    public var size: String?
+    /// Headroom, in steps from the standard for the size (more room is positive).
+    public var headroom: Int?
+    /// Follow speed, 0.5 to 4.
+    public var speed: Double?
+    public init(start: Bool = false, size: String? = nil, headroom: Int? = nil, speed: Double? = nil) {
+        self.start = start; self.size = size; self.headroom = headroom; self.speed = speed
+    }
+    /// Nothing set: the same as having no settings of its own.
+    public var isEmpty: Bool { self == ShotTracking() }
+
+    /// Lenient, for a config file written by hand.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decodeIfPresent(Bool.self, forKey: .start) ?? false
+        size = try c.decodeIfPresent(String.self, forKey: .size)
+        headroom = try c.decodeIfPresent(Int.self, forKey: .headroom)
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed).map { min(4, max(0.5, $0)) }
+    }
+}
+
+/// Works out when a camera sent to a shot has got there, from reading where it is a few times a
+/// second: it has held still for a moment.
+public struct ArrivalWatch {
+    public enum Answer { case moving, arrived, gaveUp }
+    /// How long it has to hold still.
+    static let still = 0.6
+    /// Never sooner than this: a camera takes a moment to set off, longer when its own tracking
+    /// has just been turned off.
+    static let soonest = 1.5
+    /// A camera that can't say where it is gets this long.
+    static let blind = 5.0
+    static let limit = 20.0
+    private var anchor: PTZPosition?
+    private var since = 0.0
+    public init() {}
+
+    /// Where the camera is now (nil if it didn't say), `t` seconds after it was sent.
+    public mutating func step(_ p: PTZPosition?, at t: Double) -> Answer {
+        if let p {
+            // Against where it was when it last seemed to stop, so a slow creep still counts as moving.
+            if let a = anchor, abs(a.pan - p.pan) <= 10, abs(a.tilt - p.tilt) <= 10, abs(a.zoom - p.zoom) <= max(2, a.zoom / 100) {
+                if t >= Self.soonest, t - since >= Self.still { return .arrived }
+            } else { anchor = p; since = t }
+        } else if anchor == nil, t >= Self.blind { return .arrived }
+        return t >= Self.limit ? .gaveUp : .moving
+    }
+}
+
 /// A named shot saved in CueVideo's config file, so it can be made and edited from any Mac,
 /// by hand or by Claude, without the camera's admin login. A shot holds either a position
 /// (pan, tilt, zoom) or an exposure (gain, shutter, iris).
@@ -219,12 +278,14 @@ public struct PTZShot: Codable, Hashable, Identifiable {
     public var exposure: PTZExposure?
     /// Made by a stage scan, not by hand. The next scan replaces these; yours are kept.
     public var auto = false
+    /// How the camera tracks from this shot, when it has its own settings.
+    public var tracking: ShotTracking?
     public var position: PTZPosition { PTZPosition(pan: pan, tilt: tilt, zoom: zoom) }
 
     public init(name: String, _ p: PTZPosition) { self.name = name; pan = p.pan; tilt = p.tilt; zoom = p.zoom }
     public init(name: String, exposure e: PTZExposure) { self.name = name; kind = .exposure; exposure = e }
 
-    private enum Keys: String, CodingKey { case id, name, kind, pan, tilt, zoom, exposure, auto }
+    private enum Keys: String, CodingKey { case id, name, kind, pan, tilt, zoom, exposure, auto, tracking }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -235,6 +296,7 @@ public struct PTZShot: Codable, Hashable, Identifiable {
         tilt = try c.decodeIfPresent(Int.self, forKey: .tilt) ?? 0
         zoom = try c.decodeIfPresent(Int.self, forKey: .zoom) ?? 0
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+        tracking = try c.decodeIfPresent(ShotTracking.self, forKey: .tracking)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -245,6 +307,7 @@ public struct PTZShot: Codable, Hashable, Identifiable {
         if auto { try c.encode(true, forKey: .auto) }
         if kind == .position {
             try c.encode(pan, forKey: .pan); try c.encode(tilt, forKey: .tilt); try c.encode(zoom, forKey: .zoom)
+            try c.encodeIfPresent(tracking, forKey: .tracking)
         } else {
             try c.encodeIfPresent(exposure, forKey: .exposure)
         }
