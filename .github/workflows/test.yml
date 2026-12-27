@@ -1,0 +1,36 @@
+name: Build and test
+on:
+  push:
+    branches: [claude/cue-live-next-test]
+concurrency:
+  group: next-test
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swift build --build-tests > b.log 2>&1 || { grep error: b.log | sort -u; tail -20 b.log; exit 1; }
+          grep warning: b.log | sort -u | head -30 || true
+      - run: |
+          rc=0; swift test --skip-build > t.log 2>&1 || rc=$?
+          grep -E "error:|Executed .* tests|TrackOnArrival|ShotTracking" t.log | cut -c1-300 | tail -60
+          exit $rc
+      - run: ./build.sh share
+      - uses: actions/upload-artifact@v4
+        with: { name: cue-live-test, path: dist/Cue-Live-mac.zip, retention-days: 14 }
+  macos12:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Together with the macOS 12 code
+        run: |
+          git -c user.name=ci -c user.email=ci@localhost merge --no-edit origin/claude/project-thread-qadvpi
+          MACOS12=1 ./build.sh share > share.log 2>&1 || { grep error: share.log | sort -u; tail -20 share.log; exit 1; }
+          ls -l dist
